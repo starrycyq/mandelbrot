@@ -1296,14 +1296,18 @@ public:
 
     int emb_type = tensors["token_embd.weight"].type;
 
-    int emb_block_size = 144;
+    int emb_block_size = 144, emb_blk_elems = 256;   // bytes per block, elements per block
     if (emb_type == 14)
       emb_block_size = 210;
-    else if (emb_type == 6)
+    else if (emb_type == 6) {
       emb_block_size = 22;
-    else if (emb_type == 8)
+      emb_blk_elems = 32;                            // Q5_0: 32 elems/block
+    } else if (emb_type == 8) {
       emb_block_size = 34;
-    emb_row_size = (size_t)((g_NE + 255) / 256) * emb_block_size;
+      emb_blk_elems = 32;                            // Q8_0: 32 elems/block
+    }
+    emb_row_size =
+        (size_t)((g_NE + emb_blk_elems - 1) / emb_blk_elems) * emb_block_size;
 
     CUDA_CHECK(cudaMalloc(&d_emb_row, emb_row_size));
 
@@ -1790,14 +1794,17 @@ public:
       return;
 
     int type = it->second.type;
-    int block_size = 144;
-    if (type == 14)
+    int block_size = 144, blk_elems = 256;
+    if (type == 14) {
       block_size = 210;
-    else if (type == 6)
+    } else if (type == 6) {
       block_size = 22;
-    else if (type == 8)
+      blk_elems = 32;
+    } else if (type == 8) {
       block_size = 34;
-    int nb = (g_NE + 255) / 256;
+      blk_elems = 32;
+    }
+    int nb = (g_NE + blk_elems - 1) / blk_elems;
     size_t row_off = (size_t)tid * nb * block_size;
     uint8_t *src = td<uint8_t>("token_embd.weight") + row_off;
 
