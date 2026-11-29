@@ -35,7 +35,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $root | Out-Null
           $pkgs = @(
             'https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvcc/windows-x86_64/cuda_nvcc-windows-x86_64-12.6.85-archive.zip',
-            'https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.6.77-archive.zip'
+            'https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.6.77-archive.zip',
+            'https://developer.download.nvidia.com/compute/cuda/redist/cuda_cccl/windows-x86_64/cuda_cccl-windows-x86_64-12.6.77-archive.zip'
           )
           foreach ($u in $pkgs) {
             $z = Join-Path $env:RUNNER_TEMP ($u.Substring($u.LastIndexOf('/') + 1))
