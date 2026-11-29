@@ -151,12 +151,17 @@ python tools/bench_14b.py
 
 | 模型 | VRAM需求 | 性能 |
 |------|----------|------|
-| Qwen2.5-0.5B Q4_K_M | ~1GB | ~5s/tok |
-| Qwen2.5-1.5B Q4_K_M | ~2GB | ~8s/tok |
-| Qwen2.5-3B Q4_K_M | ~3GB | ~12s/tok |
+| Qwen2.5-0.5B Q4_K_M | ~1GB | **~0.06s/tok（实测）** |
+| Qwen2.5-1.5B Q4_K_M | ~2GB | ~8s/tok（估算） |
+| Qwen2.5-3B Q4_K_M | ~3GB | ~12s/tok（估算） |
 | Qwen2.5-7B Q4_K_M | ~4GB | ~15s/tok |
 | **Qwen2.5-14B Q4_K_M** | **4GB** | **21.8s/tok** |
-| Llama-3.2-1B Q4_K_M | ~1GB | ~6s/tok |
+| Llama-3.2-1B Q4_K_M | ~1GB | ~6s/tok（估算） |
+
+> 注：0.5B 类小模型全部层可常驻显存（静态层预加载），实测约 60ms/token；
+> 标"估算"的行按 7B/14B 实测数据外推，未逐一验证。此外注意 GGUF 的
+> token_embd 量化类型——官方 Qwen 仓库的 0.5B 文件 embedding 是 Q5_0，
+> 旧于 v0.1.1 的引擎在该配置下会读错 embedding 行（已修复）。
 
 ---
 

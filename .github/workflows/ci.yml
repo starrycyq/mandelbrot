@@ -28,11 +28,11 @@ jobs:
           echo "quick checks passed"
 
       - name: Install CUDA Toolkit
-        uses: Jimver/cuda-toolkit@v0.2.21
+        uses: Jimver/cuda-toolkit@v0.2.27
         with:
           cuda: '12.6.0'
           method: 'network'
-          sub-packages: '["nvcc","cudart","development","visual_studio_integration"]'
+          sub-packages: '["nvcc","cudart","development"]'
 
       - name: Build engine (v7)
         shell: bash
