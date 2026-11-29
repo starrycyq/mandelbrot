@@ -49,7 +49,7 @@ python tools/bench_14b.py
 - 不同层跳过策略的对比
 
 **配置**:
-- 默认使用 `infer_v5.exe`
+- 自动选择已编译的最新版本引擎（v7 → v5 → v4，可设 `MANDELBROT_ENGINE` 覆盖）
 - 默认生成8个token
 - 默认测试prompt: "你好，请介绍一下你自己"
 
