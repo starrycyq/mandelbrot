@@ -3,7 +3,8 @@
 > 自定义 CUDA 推理引擎 - 在 GTX 1650 (4GB VRAM) 上运行 14B 模型
 >
 > **定 位**：这是一个极限工程实验和学习型开源项目，不是生产级推理方案。
-> 配套的学习路径纪实见 [docs/JOURNEY.md](docs/JOURNEY.md)（或网页版 [docs/JOURNEY.html](docs/JOURNEY.html)），
+> 配套的学习路径纪实见 [docs/JOURNEY.md](docs/JOURNEY.md)；
+> **在线阅读网页版：[starrycyq.github.io/mandelbrot](https://starrycyq.github.io/mandelbrot/)**（带水墨插图与长卷动效，直接可读）。
 > 完整踩坑记录见 [docs/ENGINEERING_JOURNAL.txt](docs/ENGINEERING_JOURNAL.txt)。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
