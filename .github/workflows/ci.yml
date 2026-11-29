@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Fresh clone + CUDA build (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Quick checks (file integrity + Python syntax)
+        shell: bash
+        run: |
+          set -e
+          test -f engine/infer_v7.cu
+          test -f engine/build_infer.sh
+          test -f tools/chat_v3.py
+          test -f LICENSE
+          python -m py_compile tools/*.py experiments/*.py
+          echo "quick checks passed"
+
+      - name: Install CUDA Toolkit
+        uses: Jimver/cuda-toolkit@v0.2.21
+        with:
+          cuda: '12.6.0'
+          method: 'network'
+          sub-packages: '["nvcc","cudart","development","visual_studio_integration"]'
+
+      - name: Build engine (v7)
+        shell: bash
+        run: bash engine/build_infer.sh v7
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          test -f infer_v7.exe
+          ./infer_v7.exe --help
+          echo "SMOKE OK"

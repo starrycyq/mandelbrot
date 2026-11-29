@@ -7,6 +7,7 @@
 > **在线阅读网页版：[starrycyq.github.io/mandelbrot](https://starrycyq.github.io/mandelbrot/)**（带水墨插图与长卷动效，直接可读）。
 > 完整踩坑记录见 [docs/ENGINEERING_JOURNAL.txt](docs/ENGINEERING_JOURNAL.txt)。
 
+[![CI](https://github.com/starrycyq/mandelbrot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/starrycyq/mandelbrot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CUDA](https://img.shields.io/badge/CUDA-12.0+-green.svg)](https://developer.nvidia.com/cuda-toolkit)
 [![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)](https://www.python.org/)
