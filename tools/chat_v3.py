@@ -9,10 +9,29 @@ import argparse
 from tokenizers import Tokenizer, models, pre_tokenizers, decoders
 
 TEMP = os.environ.get('TEMP', '')
-MODEL_EXE = os.path.join(os.path.dirname(__file__), 'infer_v4.exe')
-DEFAULT_MODEL = os.path.join(os.path.dirname(os.path.dirname(__file__)),
-                              'llm', 'qwen2.5-7b-instruct-q4_k_m.gguf')
-TOKENIZER_JSON = os.path.join(os.path.dirname(__file__), 'tokenizer.json')
+
+# 路径约定：引擎 exe 和 tokenizer.json 都在项目根目录（与 README、engine/build_infer.sh 一致）
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+
+def _find_engine():
+    """按新版优先在项目根目录找已编译引擎；可用环境变量 MANDELBROT_ENGINE 指定。"""
+    cands = [os.environ.get('MANDELBROT_ENGINE')]
+    for ver in ('v7', 'v5', 'v4'):
+        cands.append(os.path.join(_ROOT, 'infer_%s.exe' % ver))
+    for ver in ('v7', 'v5', 'v4'):
+        cands.append(os.path.join(_HERE, 'infer_%s.exe' % ver))
+    for p in cands:
+        if p and os.path.exists(p):
+            return p
+    return os.path.join(_ROOT, 'infer_v7.exe')  # 未找到：给出预期路径，报错信息可读
+
+MODEL_EXE = _find_engine()
+DEFAULT_MODEL = os.path.join(_ROOT, 'models', 'qwen2.5-7b-instruct-q4_k_m.gguf')
+TOKENIZER_JSON = next((p for p in (os.path.join(_ROOT, 'tokenizer.json'),
+                                   os.path.join(_HERE, 'tokenizer.json'))
+                        if os.path.exists(p)),
+                       os.path.join(_ROOT, 'tokenizer.json'))
 
 IM_START = 151644
 IM_END = 151645

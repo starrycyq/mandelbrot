@@ -2,10 +2,25 @@
 import subprocess, sys, os, json, time
 from tokenizers import Tokenizer, models, pre_tokenizers, decoders
 
-DIR = os.path.dirname(os.path.abspath(__file__))
-EXE = os.path.join(DIR, "infer_v5.exe")
-MODEL = os.path.join(os.path.dirname(DIR), "llm", "Qwen2.5-14B-Instruct-Q4_K_M.gguf")
-TOKENIZER_JSON = os.path.join(DIR, "tokenizer.json")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+def _find_engine():
+    """按新版优先在项目根目录找已编译引擎；可用 MANDELBROT_ENGINE 指定。"""
+    cands = [os.environ.get('MANDELBROT_ENGINE')]
+    for ver in ('v7', 'v5', 'v4'):
+        cands.append(os.path.join(ROOT, 'infer_%s.exe' % ver))
+    for p in cands:
+        if p and os.path.exists(p):
+            return p
+    return os.path.join(ROOT, 'infer_v5.exe')  # bench 基于 v5 的 --batch-test 接口
+
+EXE = _find_engine()
+MODEL = os.path.join(ROOT, "models", "Qwen2.5-14B-Instruct-Q4_K_M.gguf")
+TOKENIZER_JSON = next((p for p in (os.path.join(ROOT, "tokenizer.json"),
+                                   os.path.join(HERE, "tokenizer.json"))
+                        if os.path.exists(p)),
+                       os.path.join(ROOT, "tokenizer.json"))
 GEN = 8
 
 
@@ -33,7 +48,7 @@ def run(ids, skip_list):
     skip_arg = ["--skip", ",".join(str(l) for l in skip_list)] if skip_list else []
     proc = subprocess.Popen(
         [EXE, "--pipe", "--model", MODEL] + skip_arg,
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=DIR,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=ROOT,
     )
     line = proc.stdout.readline()
     if line.strip() != b"OK":

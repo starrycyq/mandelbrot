@@ -8,7 +8,9 @@
 #   CUDA_ARCH=sm_86 bash build_infer.sh    # 指定 GPU 架构
 
 set -e
-cd "$(dirname "$0")"
+ENGINE_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(dirname "$ENGINE_DIR")"   # 项目根目录
+cd "$ENGINE_DIR"
 
 # ─── 选择版本 ───
 VER="${1:-v5}"
@@ -16,7 +18,8 @@ if [[ "$VER" == v* ]]; then
     shift
 fi
 SRC="infer_${VER}.cu"
-OUT="infer_${VER}.exe"
+# 产物输出到项目根目录——与 README 与 tools/ 下脚本 (chat_v3 / bench_14b) 的约定一致
+OUT="$ROOT_DIR/infer_${VER}.exe"
 
 # ─── CUDA 架构选择 ───
 # sm_75 = Turing  (GTX 1650/1660, RTX 2060/2070/2080)
@@ -106,8 +109,9 @@ if [ $? -eq 0 ]; then
     echo ""
     echo "SUCCESS: ${OUT} built ($size bytes)"
     echo ""
+    echo "Note: exe 生成在项目根目录（tools/ 脚本在那里找它）"
     echo "Quick test:"
-    echo '  echo "311 500 3" | ./'"${OUT}"' --model path/to/model.gguf --batch-test'
+    echo '  echo "311 500 3" | '"${OUT}"' --model path/to/model.gguf --batch-test'
 else
     echo ""
     echo "FAILED. Common issues:"
