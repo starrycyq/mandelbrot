@@ -18,8 +18,8 @@ if [[ "$VER" == v* ]]; then
     shift
 fi
 SRC="infer_${VER}.cu"
-# 产物输出到项目根目录——与 README 与 tools/ 下脚本 (chat_v3 / bench_14b) 的约定一致
-OUT="$ROOT_DIR/infer_${VER}.exe"
+# 产物输出到项目根目录（../ = 根目录）——README 与 tools/ 脚本 (chat_v3 / bench_14b) 都在那找
+OUT="../infer_${VER}.exe"
 
 # ─── CUDA 架构选择 ───
 # sm_75 = Turing  (GTX 1650/1660, RTX 2060/2070/2080)
@@ -107,11 +107,11 @@ nvcc -o "${OUT}" "${SRC}" \
 if [ $? -eq 0 ]; then
     size=$(wc -c < "${OUT}" 2>/dev/null || stat -c%s "${OUT}" 2>/dev/null || echo "?")
     echo ""
-    echo "SUCCESS: ${OUT} built ($size bytes)"
+    echo "SUCCESS: built ($size bytes) -> 项目根目录 ${OUT}"
     echo ""
     echo "Note: exe 生成在项目根目录（tools/ 脚本在那里找它）"
-    echo "Quick test:"
-    echo '  echo "311 500 3" | '"${OUT}"' --model path/to/model.gguf --batch-test'
+    echo "Quick test (project root):"
+    echo '  echo "311 500 3" | ./infer_'"${VER}"'.exe --model path/to/model.gguf --batch-test'
 else
     echo ""
     echo "FAILED. Common issues:"
