@@ -1,0 +1,11 @@
+# 二进制文件不做换行转换
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.gif binary
+*.gguf binary
+*.exe binary
+*.dll binary
+*.bin binary
+*.safetensors binary
+*.onnx binary

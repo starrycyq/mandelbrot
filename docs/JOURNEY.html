@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>从聊天框到 CUDA 引擎 · 学习纪实（2025.11 – 2026.05）</title>
+<style>
+:root{
+  --paper:#f5efe2; --paper2:#ede5d2; --panel:rgba(255,252,244,.72);
+  --ink:#23262b; --ink2:#4a4d53; --ink3:#7d7f7a;
+  --red:#a63b28; --bd:rgba(40,42,46,.2); --bd2:rgba(40,42,46,.36);
+  --kai:"Kaiti SC","STKaiti","KaiTi","楷体",serif;
+  --serif:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","STZhongsong",SimSun,serif;
+  --mono:"Cascadia Code",Consolas,"Courier New",monospace;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{font-family:var(--serif);color:#3e4248;font-size:17px;line-height:1.9;
+  background:var(--paper);}
+/* 宣纸纹理 */
+body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.42;mix-blend-mode:multiply;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.62 0 0 0 0 0.57 0 0 0 0 0.5 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='260' height='260' filter='url(%23n)'/%3E%3C/svg%3E");}
+
+/* 阅读进度 */
+#prog{position:fixed;top:0;left:0;height:2px;width:0;background:rgba(35,38,43,.72);z-index:100}
+
+/* 章节圆点 */
+#rail{position:fixed;right:18px;top:50%;transform:translateY(-50%);z-index:90;display:flex;flex-direction:column;gap:9px;align-items:center}
+#rail a{width:8px;height:8px;border-radius:50%;background:rgba(40,42,46,.22);transition:.3s;display:block}
+#rail a.on{background:var(--red);transform:scale(1.4);box-shadow:0 0 0 3px rgba(166,59,40,.15)}
+#rail a:hover{background:var(--ink)}
+@media(max-width:960px){#rail{display:none}}
+
+/* 卷首 */
+.hero{position:relative;z-index:1;min-height:78vh;display:flex;align-items:center;justify-content:center;
+  background:url("images/journey-01-river.jpg") center/cover no-repeat;isolation:isolate}
+.hero::before{content:"";position:absolute;inset:0;z-index:-1;
+  background:linear-gradient(180deg,rgba(245,239,226,.42),rgba(245,239,226,.1) 30%,rgba(245,239,226,.5) 92%,var(--paper))}
+.hero-inner{text-align:center;padding:60px 26px;max-width:860px}
+.kick{font-family:var(--serif);font-size:14px;letter-spacing:.42em;color:var(--ink2);margin-bottom:26px}
+h1{font-family:var(--serif);font-size:clamp(32px,6vw,56px);color:var(--ink);font-weight:600;line-height:1.3;
+  letter-spacing:.03em;text-shadow:0 1px 18px rgba(245,239,226,.85)}
+h1 small{display:block;font-size:clamp(15px,2.4vw,19px);font-weight:400;color:var(--ink2);margin-top:14px;letter-spacing:.06em}
+.sub{font-size:15px;color:var(--ink2);margin-top:10px}
+.stats{display:flex;gap:26px;flex-wrap:wrap;justify-content:center;margin-top:40px}
+.stats .st{text-align:center}
+.st .v{font-family:var(--serif);font-size:27px;color:var(--ink);font-weight:600}
+.st .v i{font-style:normal;font-size:13px;color:var(--ink3);margin-left:2px}
+.st .k{font-size:11.5px;color:var(--ink3);letter-spacing:.15em;margin-top:2px}
+.note{margin-top:36px;font-size:13px;color:var(--ink2)}
+
+/* 主体 */
+main{position:relative;z-index:1;max-width:820px;margin:0 auto;padding:0 26px 80px}
+section{padding-top:64px}
+.vscroll{margin:0 -26px 30px;overflow:hidden}
+.vscroll img{width:100%;display:block;height:clamp(150px,26vw,300px);object-fit:cover}
+.vscroll::after{content:"";display:block;height:44px;margin-top:-44px;
+  background:linear-gradient(180deg,rgba(245,239,226,0),var(--paper))}
+.chap{font-family:var(--serif);font-size:14px;letter-spacing:.35em;color:var(--red);margin-bottom:10px}
+h2{font-family:var(--serif);font-size:clamp(25px,3.6vw,34px);color:var(--ink);font-weight:600;
+  line-height:1.4;margin-bottom:14px}
+h2 small{display:block;font-size:13.5px;color:var(--ink3);font-weight:400;margin-top:8px;letter-spacing:.08em}
+p{margin:14px 0}
+p.lead{font-family:var(--serif);font-size:17px;color:var(--ink)}
+strong{color:var(--ink)}
+em{color:var(--red);font-style:normal}
+a{color:var(--red)}
+
+.rv{opacity:0;transform:translateY(24px);transition:opacity .85s ease,transform .85s cubic-bezier(.2,.75,.2,1)}
+.rv.in{opacity:1;transform:none}
+
+/* 小结块 */
+.sum{margin:22px 0;padding:14px 20px;border-left:3px solid rgba(166,59,40,.55);
+  background:linear-gradient(100deg,rgba(166,59,40,.05),rgba(166,59,40,0) 70%);font-size:14.5px}
+
+/* 卡片 */
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px;margin:20px 0}
+.card{position:relative;background:var(--panel);border:1px solid var(--bd);border-radius:12px;
+  padding:20px 22px;overflow:hidden}
+.card::after{content:attr(data-n);position:absolute;right:10px;top:2px;font-family:var(--serif);
+  font-size:54px;font-weight:600;color:rgba(35,38,43,.06);line-height:1}
+.card h3{font-family:var(--serif);font-size:18px;color:var(--ink);margin-bottom:2px}
+.card .path{font-family:var(--mono);font-size:11px;color:var(--red);margin-bottom:10px;word-break:break-all}
+.card p{font-size:13.5px;margin:8px 0}
+
+/* 代码块 */
+pre{font-family:var(--mono);font-size:12.5px;line-height:1.95;color:var(--ink2);
+  background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:16px 18px;
+  margin:18px 0;overflow-x:auto;white-space:pre}
+pre .c{color:var(--ink3)} pre .r{color:var(--red)}
+code{font-family:var(--mono);font-size:.85em;background:rgba(166,59,40,.07);color:#7d2f20;
+  padding:1px 6px;border-radius:5px}
+pre code{background:none;padding:0;color:inherit}
+
+/* 坑 */
+.pit{display:flex;gap:14px;margin:12px 0;padding:14px 18px;background:var(--panel);
+  border:1px solid var(--bd);border-radius:10px}
+.pit .n{font-family:var(--serif);color:var(--paper);background:var(--ink);border-radius:50%;
+  width:30px;height:30px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:14px;margin-top:2px}
+.pit .t{font-family:var(--serif);font-size:15.5px;color:var(--ink);font-weight:600}
+.pit .e{font-family:var(--mono);font-size:11px;color:var(--red);display:block;margin:3px 0;word-break:break-all}
+.pit p{font-size:13.5px;margin:5px 0}
+
+/* 盲测 */
+.decp{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:18px 0}
+.dp{border:1px solid var(--bd);border-radius:10px;padding:13px 15px;background:var(--panel)}
+.dp .who{font-family:var(--serif);font-size:14px;color:var(--ink);font-weight:600}
+.dp .say{font-size:12.5px;color:var(--ink2);margin-top:5px;line-height:1.8}
+.dp .mk{font-size:11px;letter-spacing:.25em;margin-top:8px;display:block}
+.dp.honest{border-color:rgba(70,74,66,.4)} .dp.honest .mk{color:#6a6d60}
+.dp.liar{border-color:rgba(166,59,40,.5);background:rgba(166,59,40,.04)} .dp.liar .mk{color:var(--red)}
+.dp.unk{border-color:rgba(125,127,122,.4)} .dp.unk .mk{color:var(--ink3)}
+
+/* 族谱标签 */
+.tags{display:flex;flex-wrap:wrap;gap:9px;margin:16px 0}
+.tg{font-size:12.5px;padding:5px 14px;border:1px solid var(--bd);border-radius:999px;
+  background:var(--panel);color:var(--ink2)}
+.tg b{color:var(--ink);font-weight:600}
+.tg.new{border-color:rgba(166,59,40,.45);color:var(--red)}
+
+/* 三世界 */
+.worlds{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:18px 0}
+.wd{border:1px solid var(--bd);border-radius:12px;padding:18px;text-align:center;background:var(--panel)}
+.wd .wt{font-family:var(--serif);font-size:16.5px;color:var(--ink);font-weight:600}
+.wd .wm{font-family:var(--mono);font-size:11px;color:var(--ink3);margin-top:2px}
+.wd p{font-size:12.5px;margin:9px 0 0}
+
+/* 版本墨条 */
+.vers{margin:20px 0}
+.ver{display:grid;grid-template-columns:46px 1fr;gap:4px 14px;padding:12px 16px;margin:8px 0;
+  border:1px solid var(--bd);border-radius:10px;background:var(--panel)}
+.ver .vn{font-family:var(--serif);font-size:17px;font-weight:600;color:var(--ink);grid-row:1;align-self:center}
+.ver.fail .vn{color:var(--red)}
+.ver .vd{font-size:13.5px;grid-row:1;align-self:center}
+.ver .bar{grid-column:1/-1;height:8px;border-radius:4px;background:rgba(40,42,46,.08);overflow:hidden}
+.ver .bar i{display:block;height:100%;width:0;border-radius:4px;
+  background:linear-gradient(90deg,#2c2f35,#5a5d63);transition:width 1.3s cubic-bezier(.2,.8,.2,1)}
+.ver.fail .bar i{background:linear-gradient(90deg,#8d2f1f,#b04a35)}
+.ver .st{grid-column:1/-1;font-family:var(--serif);font-size:13px;color:var(--ink3)}
+.ver .st b{color:var(--ink);font-size:14.5px}
+.ver.in .bar i{width:var(--pct)}
+@media(min-width:700px){
+  .ver{grid-template-columns:46px 1fr 140px}
+  .ver .bar{grid-column:3;grid-row:1;align-self:center}
+  .ver .st{grid-column:3;grid-row:1;text-align:right;align-self:center;margin-top:0}
+}
+
+/* PLFD */
+.plfd{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:16px 0}
+.pz{border:1px solid var(--bd);border-radius:12px;padding:16px;text-align:center;background:var(--panel)}
+.pz .ink{width:50px;height:50px;border-radius:50%;margin:0 auto 10px}
+.pz.p1 .ink{background:radial-gradient(circle,rgba(35,38,43,.18),rgba(35,38,43,.08))}
+.pz.p2 .ink{background:radial-gradient(circle,#3a3d43,#23262b)}
+.pz.p3 .ink{background:radial-gradient(circle,#14161a,#000)}
+.pz .zt{font-family:var(--serif);font-size:15.5px;font-weight:600;color:var(--ink)}
+.pz .zd{font-size:12px;color:var(--ink3);margin-top:4px;line-height:1.7}
+
+/* 工具演进 */
+.tools{margin:20px 0;position:relative;padding-left:6px}
+.tool{display:flex;gap:16px;padding-bottom:14px;position:relative}
+.tool::before{content:"";position:absolute;left:26px;top:48px;bottom:0;width:1px;background:var(--bd2)}
+.tool:last-child::before{display:none}
+.tool .ic{width:52px;height:52px;border-radius:50%;flex-shrink:0;position:relative;z-index:1;
+  background:var(--paper);border:1.5px solid var(--bd2);display:flex;align-items:center;justify-content:center;
+  font-family:var(--serif);font-size:14px;color:var(--ink);text-align:center;line-height:1.2}
+.tool.end .ic{background:var(--red);border-color:#8d2f1f;color:#f5efe2}
+.tool .tt{font-family:var(--serif);font-size:16px;color:var(--ink);font-weight:600;margin-top:5px}
+.tool .tt small{font-family:var(--serif);font-size:11px;color:var(--ink3);font-weight:400;margin-left:10px}
+.tool p{font-size:13.5px;margin:4px 0 0}
+
+/* 表格 */
+table{width:100%;border-collapse:collapse;margin:18px 0;font-size:13.5px;display:block;overflow-x:auto}
+th{font-family:var(--serif);font-weight:600;text-align:left;color:var(--ink);
+  border-bottom:1.5px solid var(--bd2);padding:9px 12px;font-size:13px}
+td{border-bottom:1px solid var(--bd);padding:9px 12px;color:var(--ink2);vertical-align:top;line-height:1.7}
+td b{color:var(--ink)}
+
+/* 尾声手记 */
+.once{font-family:var(--kai);font-size:17px;line-height:2.05;color:#2e3136;margin:15px 0;
+  padding:8px 6px 8px 18px;border-left:2px solid rgba(166,59,40,.35);
+  background:linear-gradient(95deg,rgba(166,59,40,.04),transparent 60%)}
+.once b{color:var(--red)}
+.doit{margin:36px 0 10px;display:flex;align-items:center;gap:26px;flex-wrap:wrap}
+.doit .txt{font-family:var(--serif);font-size:clamp(30px,5.6vw,46px);color:var(--ink);font-weight:600;letter-spacing:.04em}
+.endseal{margin:40px 0 12px;display:flex;justify-content:center}
+.seal{width:58px;height:58px;background:var(--red);border-radius:8px;display:flex;align-items:center;
+  justify-content:center;transform:rotate(-3deg);position:relative;flex-shrink:0;
+  box-shadow:0 8px 20px rgba(141,47,31,.28)}
+.seal::before{content:"";position:absolute;inset:5px;border:2px solid rgba(245,239,226,.5);border-radius:5px}
+.seal span{font-family:var(--kai);font-size:21px;color:#f5efe2;letter-spacing:.06em}
+.end-note{font-size:12.5px;color:var(--ink3);margin-top:20px}
+
+@media(prefers-reduced-motion:reduce){
+  .rv{transition:none;opacity:1;transform:none}
+  .ver .bar i{transition:none;width:var(--pct)}
+  html{scroll-behavior:auto}
+}
+</style>
+<style>/*INJ*/
+h3{font-family:var(--serif);font-size:19px;color:var(--ink);font-weight:600;
+  margin:30px 0 6px;letter-spacing:.02em;line-height:1.5}
+h3::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;
+  background:rgba(166,59,40,.6);margin-right:10px;vertical-align:middle}
+aside.box{margin:20px 0;padding:14px 18px;border:1px dashed var(--bd2);border-radius:10px;
+  background:linear-gradient(100deg,rgba(35,38,43,.05),rgba(35,38,43,0) 72%);
+  font-size:14px;color:var(--ink2);line-height:1.9}
+aside.box .lb{font-family:var(--serif);font-size:11.5px;letter-spacing:.22em;color:var(--red);
+  display:block;margin-bottom:6px}
+ul,ol{margin:14px 0 14px 24px} code{overflow-wrap:anywhere}
+li{margin:7px 0}
+p.note{font-size:13px;color:var(--ink3);line-height:1.85;margin:14px 0}
+.hero-inner p.note{margin-top:32px}
+
+
+
+/* ===== 动效层 v4：长卷分段物象（位置由阅读进度决定）+ 全程固定水滴 ===== */
+.hero{overflow:hidden}
+.hero-inner{position:relative;z-index:3}
+section[id]{position:relative}
+
+/* —— 分段物象：固定贴边，随本段阅读进度沿路径上行 —— */
+.escort{position:fixed;bottom:0;left:2.4vw;z-index:0;pointer-events:none;
+  mix-blend-mode:multiply;opacity:0;will-change:transform}
+.escort .inner{display:block;transform-origin:50% 72%}
+.escort img{display:block;width:100%}
+.ef-fish{width:152px}
+.ef-fish .inner{transform:scaleX(-1)}
+.ef-egret{width:184px;left:auto;right:4.2vw}
+.ef-boat{width:238px;left:0;bottom:2vh}
+.ef-dragon{width:104px;left:3vw}
+.ef-crab{width:112px;left:auto;right:2.8vw}
+.ef-shrimp{width:124px;left:2.6vw}
+
+/* 各物象的静态小动作（与进度路径叠加，不参与位移） */
+.ef-fish img{transform-origin:22% 50%;animation:flexBody 3.9s ease-in-out infinite}
+@keyframes flexBody{
+  0%,100%{transform:rotate(-2.6deg) scaleX(1) scaleY(1)}
+  26%{transform:rotate(.9deg) scaleX(.976) scaleY(1.03)}
+  54%{transform:rotate(2.4deg) scaleX(1.014) scaleY(.984)}
+  78%{transform:rotate(-.8deg) scaleX(.992) scaleY(1.008)}
+}
+.ef-egret img{transform-origin:50% 30%;animation:flapUp 1.15s ease-in-out infinite alternate}
+@keyframes flapUp{from{transform:rotate(-4deg) scaleY(1)}to{transform:rotate(3deg) scaleY(.955)}}
+.ef-boat img{animation:bob 6.5s ease-in-out infinite}
+@keyframes bob{from{transform:translateY(0) rotate(-1.3deg)}50%{transform:translateY(-5px) rotate(.4deg)}to{transform:translateY(0) rotate(-1.3deg)}}
+.ef-dragon img{transform-origin:50% 42%;animation:wingBeat .42s ease-in-out infinite alternate}
+@keyframes wingBeat{from{transform:translateY(-2px) rotate(-.9deg)}to{transform:translateY(2px) rotate(.9deg)}}
+.ef-crab img{animation:idleSway 5.5s ease-in-out infinite}
+.ef-shrimp img{animation:idleBob 6.5s ease-in-out infinite}
+@keyframes idleBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+@keyframes idleSway{0%,100%{transform:rotate(-1.2deg)}50%{transform:rotate(1.2deg)}}
+
+/* —— 水滴：全程固定在正文左右两侧的槽位，各自相位循环滴落 —— */
+.wspot{position:fixed;pointer-events:none;z-index:0;width:0;height:0}
+.wspot.L{left:calc(50vw - 498px)}
+.wspot.R{right:calc(50vw - 498px)}
+.wspot i{position:absolute;display:block;opacity:0}
+.wspot .drop{left:-5px;top:-10px;width:10px;height:13px;
+  background:radial-gradient(circle at 34% 26%,rgba(120,125,128,.2),rgba(35,38,43,.55) 76%);
+  clip-path:path('M5 0 C6.8 3.2 9.6 5.8 9.6 8.4 C9.6 11.2 7.5 13 5 13 C2.5 13 .4 11.2 .4 8.4 .4 5.8 3.2 3.2 5 0 Z');
+  animation:dfall 7.5s cubic-bezier(.42,0,.86,.52) infinite;animation-delay:var(--pd,0s)}
+.wspot .drop::after{content:"";position:absolute;left:22%;top:36%;width:3px;height:3px;border-radius:50%;background:rgba(255,252,244,.35)}
+@keyframes dfall{
+  0%{transform:translateY(-64px) scale(.8,.72);opacity:0}
+  8%{opacity:.9}
+  58%{transform:translateY(-5px) scale(1,1.16);opacity:.9}
+  66%{transform:translateY(0) scale(1.18,.55);opacity:.55}
+  71%{transform:translateY(0) scale(1.06,.4);opacity:0}
+  100%{opacity:0}
+}
+.wspot .blot{left:-13px;top:-13px;width:26px;height:23px;background:radial-gradient(closest-side,rgba(35,38,43,.4),rgba(35,38,43,.12) 55%,rgba(35,38,43,0));
+  border-radius:52% 46% 55% 47% / 47% 54% 44% 53%;
+  animation:blot 7.5s ease-out infinite;animation-delay:calc(var(--pd,0s) + 4.95s)}
+.wspot .ring{left:-7px;top:-7px;width:14px;height:14px;border:2.2px solid rgba(35,38,43,.5);
+  border-radius:52% 46% 55% 47% / 47% 54% 44% 53%;filter:url(#inkrip);
+  animation:ripA 7.5s linear infinite;animation-delay:calc(var(--pd,0s) + 4.95s)}
+.wspot .ring.r2{border-radius:46% 54% 44% 56% / 55% 44% 56% 45%;animation-name:ripB;animation-delay:calc(var(--pd,0s) + 5.3s)}
+.wspot .ring.r3{border-radius:55% 45% 47% 53% / 45% 55% 53% 47%;animation-name:ripC;animation-delay:calc(var(--pd,0s) + 5.68s)}
+@keyframes blot{0%{transform:scale(.2);opacity:0}4%{opacity:.75}26%{transform:scale(1.7,.95) rotate(8deg);opacity:.42}44%{transform:scale(2.2,1.2);opacity:0}100%{opacity:0}}
+@keyframes ripA{0%{transform:scale(.25) rotate(0);opacity:0}3%{opacity:.6}30%{transform:scale(7.4,6.1) rotate(14deg);opacity:.15}44%{transform:scale(8,6.6) rotate(20deg);opacity:0}100%{transform:scale(8,6.6) rotate(20deg);opacity:0}}
+@keyframes ripB{0%{transform:scale(.2) rotate(0);opacity:0}3%{opacity:.5}34%{transform:scale(9.4,7.2) rotate(-18deg);opacity:.11}48%{opacity:0}100%{opacity:0}}
+@keyframes ripC{0%{transform:scale(.15) rotate(0);opacity:0}3%{opacity:.4}38%{transform:scale(10.6,8) rotate(9deg);opacity:.08}52%{opacity:0}100%{opacity:0}}
+
+@media(max-width:1260px){.escort,.wspot{display:none}}
+@media(prefers-reduced-motion:reduce){.escort,.wspot{display:none}}
+</style>
+</head>
+<body class="">
+<div id="prog"></div>
+<nav id="rail" aria-label="章节导航"></nav>
+<header class="hero">
+  <div class="hero-inner">
+    <div class="kick">学习纪实 · 随 mandelbrot 开源</div>
+    <h1>从聊天框到 CUDA 引擎<small>一个零基础学习者的本地 AI 记录（2025.11 – 2026.05）</small></h1>
+    <p class="sub">GTX 1650 · 4GB 显存 · 七个月 · 从复制粘贴到自研推理引擎</p>
+    <div class="stats">
+      <div class="st"><div class="v">七<i>个月</i></div><div class="k">总跨度</div></div>
+      <div class="st"><div class="v">14.6<i>GB</i></div><div class="k">经手模型权重</div></div>
+      <div class="st"><div class="v">3<i>天</i></div><div class="k">引擎开发冲刺</div></div>
+      <div class="st"><div class="v">21.8<i>s/tok</i></div><div class="k">最终性能</div></div>
+      <div class="st"><div class="v">0<i>件</i></div><div class="k">作品具生产价值</div></div>
+    </div>
+    <p class="note">这份记录由我口述、审阅，AI 辅助整理成文。文中的时间、体积、性能数字以本地终端日志、工程日志和文件记录为准；个别无法复核的地方，我在正文里标了出来。</p>
+  </div>
+</header>
+  <div class="escort ef-fish" aria-hidden="true"><span class="inner"><img src="images/fish.png" alt=""></span></div>
+  <div class="escort ef-egret" aria-hidden="true"><span class="inner"><img src="images/egret-up.png" alt=""></span></div>
+  <div class="escort ef-boat" aria-hidden="true"><span class="inner"><img src="images/boat.png" alt=""></span></div>
+  <div class="escort ef-dragon" aria-hidden="true"><span class="inner"><img src="images/dragonfly.png" alt=""></span></div>
+  <div class="escort ef-crab" aria-hidden="true"><span class="inner"><img src="images/crab.png" alt=""></span></div>
+  <div class="escort ef-shrimp" aria-hidden="true"><span class="inner"><img src="images/shrimp.png" alt=""></span></div>
+  <div class="wspot L" style="top:30vh;--pd:0s" aria-hidden="true"><i class="ring"></i><i class="ring r2"></i><i class="ring r3"></i><i class="drop"></i><i class="blot"></i></div>
+
+<main>
+
+<!--
+  这份文件就是底稿，可直接改。用法：
+  1) 改字只动标签之间的文字，标签本身别动。段落长这样：
+        p 标签（class=rv）：要改的字在这里
+  2) 加粗用 strong 标签；文件名、命令用 code 标签。
+  3) 每章开头那行【数字 :: 章名】的注释是定位标记，不影响显示，可留可删。
+  4) 「当时不懂」的小框是 aside 标签（class=box rv），标题在 span class=lb 里，
+     后面跟正文。不想要这个小框，整行删掉也可以。
+  5) 改完想同步 Markdown：python tools/sync_md_from_html.py
+  6) 正文两侧的活物与水滴由脚本驱动，不要手动加同类元素，改 section 起止即可。
+-->
+<!-- 0 :: 卷首语 -->
+<section id="s0">
+  <div class="chap rv in">写在前面</div>
+  <h2 class="rv in">卷首语</h2>
+  <p class="rv in">2025 年 11 月，我失业了。</p>
+  <p class="rv in">那段时间我每天刷抖音。看得最多的一句话是"AI时代来了"：普通人面临巨大挑战，各行各业面临巨大冲击，AI 又做到了什么……说实话，让人很焦虑，但是现在最多的就是时间了，那就索性一头扎进去看看，是不是真的是这样。</p>
+  <p class="rv in">在那之前我没写过一行代码，甚至不知道代码到底用来干什么。最开始是用扣子搭工作流：大概用了一个月吧，借助腾讯元宝对话框的指导，搭了一个可以根据主题或者上传的剧本全自动剪辑系列视频的工作流。</p>
+  <p class="rv in">也就在这个过程中，不可避免地直面了代码节点，非常印象深刻的是当时花了一下午大段大段的在元宝和扣子工作台来回的复制粘贴大段大段的代码，用越来越激动越来越愤怒的语气指责AI，跑不了，还是不行，好好检查，请你认真一点……</p>
+  <p class="rv in">其实，只是因为我没选对代码语言——该选 JavaScript 还是 Python。是的，大段的英文字母让我困惑、茫然无措。</p>
+  <p class="rv in">到 2026 年 5 月底，我手上有了四样东西：四个跑通过的本地模型目录、一个在 Kaggle 上部署过开源项目的工作区、一条自己拼起来的"小说转视频"流水线，和一个和ai协作实验的推理引擎——它在一张 4GB 显存的旧显卡上，把一个 14B 的模型跑起来了。</p>
+  <p class="rv in">现在来看四样东西里没有一样有实用价值。但当时的喜悦和实实在在的正向反馈是真的。</p>
+  <p class="rv in">这份记录写给两种人：一种是和我起点差不多、什么都不会但想试试的人；一种是已经会一点、想知道"一个模型到底是怎么跑起来的"的人。</p>
+  <p class="rv in">我按当时的顺序写：遇到什么问题，不懂什么概念，怎么弄明白的。</p>
+  <p class="rv in"><strong>这篇文章是 2026 年 11 月写的，离我停手已经隔了半年。</strong> 文中凡是出现"后来才明白"，都是事后才想明白的，我当时并不懂。标出来的地方，就是我当时其实不懂的地方；没标的地方也未必真懂，只是我没意识到自己不懂。</p>
+</section>
+
+<!-- 1 :: 一、第一个编程工具是聊天框 -->
+<section id="s1">
+  <figure class="vscroll rv in"><img src="images/journey-02-shoal.jpg" alt="水墨背景"></figure>
+  <div class="chap rv in">第一阶段 · 2025.11 – 2026 春</div>
+  <h2 class="rv in">一、第一个编程工具是聊天框</h2>
+  <h3 class="rv in">1.1 复制粘贴</h3>
+  <p class="rv in">我最早用的"编程工具"是腾讯元宝的聊天框。</p>
+  <p class="rv in">用法和所有人一样：有问题，问它。后来我试着让它写代码。它给我一段 Python，整整齐齐排在对话框里。我复制下来，粘进一个文本文件，把后缀改成 <code>.py</code>，然后在终端敲 <code>python 文件名.py</code>。</p>
+  <p class="rv in">第一次跑通的时候我愣住了。屏幕上出现一行字，是脚本让它打印的。我其实也看不懂，但是感觉好像成功了？也许代码也并没有那么遥不可及。</p>
+  <p class="rv in">那时候我连"改后缀"意味着什么都不清楚，第一次改还担心会把文件弄坏。</p>
+  <aside class="box rv in"><span class="lb">当时不懂，后来才明白</span>电脑靠后缀名判断文件类型。<code>.py</code> 不是装饰，它是在告诉系统"这是 Python 源代码，请用 Python 解释器来读"。</aside>
+  <h3 class="rv in">1.2 第一周都在看报错</h3>
+  <p class="rv in">接下来一周，大半时间在跟报错打交道。最常见两种：</p>
+  <pre class="rv in"><code>ModuleNotFoundError: No module named 'requests'</code></pre>
+  <pre class="rv in"><code>SyntaxError: invalid syntax</code></pre>
+  <p class="rv in">第一种是少装了一个包。第二种是复制时丢了括号，或者缩进乱了。</p>
+  <p class="rv in">这两类错误教了我两件事。</p>
+  <p class="rv in">一是 Python 有一个巨大的外挂包仓库（PyPI）。跑别人的代码，常常要先把依赖一个个装上，<code>pip install 包名</code> 就是去仓库里取货。</p>
+  <p class="rv in">二是复制粘贴会出错。聊天框里的代码经过网页排版，缩进可能被吃掉，换行符可能被换掉。这里是最磨人的地方：即使你知道是缩进有问题，每次自己动手去改，结果还是报错，让人崩溃，最后不得不让 AI 继续大段大段地重新输出。</p>
+  <p class="rv in">这一周我最大的收获不是"学会写代码"——我没学会。收获是无穷无尽的报错，和一个一个确实解决了的报错。那段时间我总是不由自主地想起来当年改论文格式的时候，一遍一遍被导师打回来的沮丧和他说的一句话，是不是很崩溃？崩溃就对了，其实写论文最想要锻炼你们的就是这件事，不断错不断改不断进步。</p>
+  <h3 class="rv in">1.3 VS Code：第一次知道"项目"是什么</h3>
+  <p class="rv in">后来实在被折磨得受不了，我主动开启新会话问：有没有什么工具能有效提升开发效率？AI 才告诉我装 VS Code（这点非常重要，据我的观察 AI 很少会主动建议你安装工具，即使它知道你的困境，可能是训练时厂商为了避免引导用户安装东西出问题而刻意做的约束，但是事实上绝大多数你遇到的问题其实都有现成工具能帮到你）。</p>
+  <p class="rv in">打开的第一眼我是懵的：左边一栏、中间一大片空白、下面还有一栏"终端"。看着都是中文，但是我根本不知道从哪里下手。</p>
+  <p class="rv in">于是我花了一个下午才搞清三件事：</p>
+  <ol class="rv in"><li>左边那栏叫资源管理器，显示的是一个文件夹里的所有文件。所谓"项目"，就是"把一个文件夹当成一个整体"。</li><li>中间是编辑器，编辑的是文件。和记事本的区别是会高亮、会提示错误。</li><li>下面那栏终端就是命令行，不用再另开黑窗口。</li></ol>
+  <p class="rv in">这一下午效率没提高多少，但我的组织方式变了：以前代码是散在桌面上的几个文件，现在是一个文件夹里的一个项目。</p>
+  <h3 class="rv in">1.4 OpenCode：我看见文件自己冒出来</h3>
+  <p class="rv in">真正让我坐直身体的是 OpenCode。</p>
+  <p class="rv in">它和聊天框的区别是：AI 不再只把代码给我看，它能直接在我的文件夹里创建文件、改文件、然后运行。</p>
+  <p class="rv in">第一次用，我让它"写一个能读 CSV 并画图的小脚本"。我盯着屏幕：文件列表里一个文件冒了出来，然后是第二个；终端里开始自动装包，自动运行。</p>
+  <p class="rv in">我当时的感受就像看到了神迹，折磨了一个月的问题全都烟消云散，我不再需要反复粘贴，纠结报错，我只需要静静盯着终端看它自己出现各种字符直到汇报工作完成，然后验收结果，那一刻我觉得我就快走完这条路了。</p>
+  <p class="rv in">但是"东西能出现"和"东西对不对"是两回事——这个分法后来我反复用。它是这七个月很多决定的起点。</p>
+  <h3 class="rv in">1.5 工具在换代</h3>
+  <p class="rv in">此后几个月我一路换工具：VS Code 里的各种 AI 插件、iFlow、CodeBuddy，最后是 Trae——mandelbrot 这个引擎整个是用 Trae 写的。</p>
+  <p class="rv in">每次换我都观察同一件事：<strong>它能自己走多远。</strong></p>
+  <ul class="rv in"><li>聊天框：它只能说，手必须是我的。</li><li>插件：它能改当前文件，跨文件的活还得我拆。</li><li>OpenCode：它能读写文件、能跑命令，我负责看结果。</li><li>Trae：它能自己规划、自己试错、自己修，我负责验收。</li></ul>
+  <p class="rv in">七个月回看，这条线是这样的：在聊天框里我只敢问"这段代码为什么报错"；OpenCode 能自己落盘之后，我敢想"做个工具库"；到了 Trae，我敢说"写个推理引擎"。第一阶段我花了大约五个月；后面的平台、族谱、引擎三段加起来不到两个月。加速不是因为我变厉害了，是"手上功夫"的成本被压低了，省下的精力全用在判断上。</p>
+  <p class="rv in">判断包括：这件事值不值得做、这个方向对不对、这个失败该继续还是该放弃。这部分后来证明没法外包。</p>
+</section>
+
+<!-- 2 :: 二、第一个模型：从下载就卡住 -->
+<section id="s2">
+  <div class="chap rv in">第一阶段</div>
+  <h2 class="rv in">二、第一个模型：从下载就卡住</h2>
+  <h3 class="rv in">2.1 Hugging Face 打不开</h3>
+  <p class="rv in">我真正想做的事，从"玩代码"转到了"把模型装进自己的电脑"。</p>
+  <p class="rv in">第一个想装的是 DistilBERT（这是 AI 推荐的。那时候我连显卡是啥、能干啥都不清楚——"显卡"和"推理"这两个词，怎么都联系不到一起），一个当时看起来很"小"的文本模型。</p>
+  <p class="rv in">于是第一步：去 Hugging Face 下载。</p>
+  <p class="rv in">我打开页面，转圈，转很久，失败。再试，还是失败。</p>
+  <p class="rv in">这一步卡了我好几天。后来才知道，这是国内访问 Hugging Face 的常态。这里再次印证一件事，你需要主动问AI有没有替代品，不然就是它陪着你愣是改了几天的网络设置结果完全不起作用。</p>
+  <p class="rv in">出路是换平台：ModelScope（魔搭）。它和 Hugging Face 是两家各自独立的模型托管平台，不是镜像站，上面有很多同源模型，访问正常。</p>
+  <p class="rv in">（顺便说一下 Hugging Face 是什么：它是模型界的 GitHub，一个仓库里放权重、配置、说明文档（模型卡），有时还有示例代码。你眼里的"一个模型"，其实是一个仓库，不是一个文件。）</p>
+  <h3 class="rv in">2.2 一个模型，五个文件</h3>
+  <p class="rv in">下载完，得到一个文件夹。打开一看，不是我以为的一个大文件：</p>
+  <pre class="rv in"><code>distilbert-base-multilingual-cased/
+├── config.json
+├── model.safetensors
+├── tokenizer.json
+├── tokenizer_config.json
+└── vocab.txt</code></pre>
+  <p class="rv in">第一反应是：这些是什么，我该用哪个？</p>
+  <p class="rv in">一个个弄明白之后：</p>
+  <ul class="rv in"><li><code>config.json</code> 是说明书：几层、每层多宽、注意力几个头、词表多大。加载代码要先读它，才知道该搭多大一个架子去接住权重。</li><li><code>model.safetensors</code> 是权重本体。</li><li><code>tokenizer.json</code> / <code>tokenizer_config.json</code> / <code>vocab.txt</code> 是分词器：模型不认识汉字和单词，只认识数字；分词器把文字切成"词块"（token），再查表换成数字，输出时再查回文字。</li></ul>
+  <p class="rv in"><strong>"权重"到底是什么？</strong> 这是我最开始绕不过去的困惑。说白了，它是一大堆数字，几百万到几千亿个，排成很多张表格（矩阵）。模型"知道"的东西，全在这些数字的取值里。所谓训练，是拿数据反复调整这些数字；所谓加载模型，是把这些数字读进内存；所谓推理，是让输入的数字和这些表格做乘法，一层层算下去，最后算出一个结果。</p>
+  <p class="rv in">我当时对这个说法将信将疑：就这么一堆数，怎么就能识别人脸、写诗？后来我也不再追问"为什么"。因为确实很难像 1 加 1 等于 2 那样完全理解它，但事实就是它确实能。</p>
+  <aside class="box rv in"><span class="lb">当时不懂，后来才明白</span>"模型不是单个文件，是一个目录"——这大概是我在这条路上学到的第一句话。缺了分词器，模型能加载，但你输入的文字它看不懂；缺了任何一个文件，就会看到报错。</aside>
+  <h3 class="rv in">2.3 它跑起来了，但我看错了输出</h3>
+  <p class="rv in">跑通 DistilBERT 那天，我做的是最小的事：给它一句英文，让它吐出一串数字。</p>
+  <p class="rv in">没有界面，没有效果，就是几行数字。但我盯着看了很久，因为我以为我看懂了一件事：文字进去，数字出来，数字被人解释成结论。</p>
+  <p class="rv in">后来我才知道自己错在哪。DistilBERT 是一个"掩码语言模型"，它干的事是"把遮住的词猜出来"，本身没有情感分类头，输出不了"每个词的情绪"。我当时看到的那串数，是每个词对应的一个 768 维向量。里面没有"情绪"，是我自己给数字编了意义。<strong style="letter-spacing: 0.22em; background-color: initial;">跑通的东西，很容易被误读，而我们常常误读。</strong></p>
+</section>
+
+<!-- 3 :: 三、三个模型，和一堵 4GB 的墙 -->
+<section id="s3">
+  <div class="chap rv in">第一阶段</div>
+  <h2 class="rv in">三、三个模型，和一堵 4GB 的墙</h2>
+  <p class="rv in">有了第一个就停不下来。接下来又装了三类：音乐、图像、大语言模型。</p>
+  <p class="rv in">顺序不是我规划好的，是撞出来的。装完文本模型我好奇"模型是不是只能处理文字"，找了一圈发现有音频模型、有图像模型；又因为"越大的模型越有意思"，最后撞到了 7B。</p>
+  <p class="rv in">现在回看，这个顺序刚好由易到难：分类模型最单纯，音频和图像开始复杂，大语言模型把前面所有概念都串了一遍。但我得承认，这不是我当年的设计，是事后总结出来的。</p>
+  <h3 class="rv in">3.1 MusicGen：它不是一个模型</h3>
+  <p class="rv in">第二个是 MusicGen 的音乐生成小模型。</p>
+  <p class="rv in">我当时的预期很天真：输入一句话，它吐一段音乐。跑通之后我去看它到底怎么做的，结果开了一次眼——它根本不是"一个模型"：</p><pre class="rv in"><code>  → T5 文本编码器：把文字变成一组向量
+  → MusicGen 解码器：一个接一个生成"音乐 token"
+  → EnCodec 解码器：把 token 还原成波形
+  → 一段音频</code></pre>
+  <p class="rv in">我一开始以为 EnCodec 编码器也在推理链里，其实不是。编码器只在训练时用，负责把真实音频压成 token 给模型学；推理时声音是从 token 解码出来的，不需要先编码。</p>
+  <p class="rv in">还有一个细节：文件夹里有两个权重文件，<code>pytorch_model.bin</code> 和 <code>state_dict.bin</code>。我一开始以为是同一份权重的两种存法，核对之后发现不是——后者小很多，少了文本编码器那部分，是两个不同的张量集合。</p>
+  <aside class="box rv in"><span class="lb">当时不懂，后来才明白</span>"模型"这个词很模糊。真正干活的是几个模型串成的一条流水线：有的负责翻译成数字，有的负责思考生成，有的负责翻译回声音。</aside>
+  <p class="rv in">顺便查了 <code>state_dict</code> 是什么：一个按名字排好的字典，名字是"第几层的哪个矩阵"，值是对应的数字块。所谓"加载权重"，就是把一堆命名好的数字块按名字塞进对应位置。这件事在后面写引擎时变得非常具体——我得自己按名字找到每一块，自己算它的字节数。</p>
+  <h3 class="rv in">3.2 SD Turbo：目录就是装配图</h3>
+  <p class="rv in">第三个是 SD Turbo，一个"一步出图"的图像生成模型。</p>
+  <p class="rv in">它给我的收获不是"能画图"，而是 diffusers 这个库的目录设计：</p>
+  <pre class="rv in"><code>sd-turbo/
+├── model_index.json      ← 清单：这个管线由哪几个部件组成
+├── text_encoder/          ← 把文字变成向量
+├── tokenizer/
+├── unet/                  ← 图像生成的主体
+├── vae/                   ← 潜空间和像素之间的转换器
+└── scheduler/             ← 采样策略（一步步去噪的规则）</code></pre>
+  <p class="rv in"><code>model_index.json</code> 里写的是各部件用什么类，像一张装配清单。</p>
+  <p class="rv in">这几个词我当时一个都不懂，只能一个个查：</p>
+  <ul class="rv in"><li><strong>潜空间</strong>：模型不在原图上画。它先在一个小得多的"草稿图层"上生成，最后再放大回正常尺寸。这个草稿空间叫潜空间。512×512 的图在潜空间里只有 64×64，像素数差了 64 倍——这是"4GB 也能出图"的前提。</li><li><strong>VAE</strong>：负责在像素和潜空间之间来回翻译的那个部件。</li><li><strong>scheduler</strong>：一张时间表。生成过程是"从一团噪声开始，一步步擦掉噪声"，scheduler 规定每一步擦多少、一共走几步。</li><li><strong>unet</strong>：每一步真正的"擦噪声"由它来算。</li></ul>
+  <p class="rv in">这种设计的好处是<strong>部件可换</strong>：换采样策略就换 scheduler 目录，换文本编码器就换 text_encoder 目录，不用改代码。我第一次看到"软件可以用目录结构表达装配关系"。后来在 Kaggle 上我反复用这一点——把整个目录打包带上云。</p>
+  <h3 class="rv in">3.3 Qwen 7B：4.36GB 装不进 4GB</h3>
+  <p class="rv in">第四个是重头戏：Qwen2.5-7B 的量化版（Q4_K_M），文件 4.36GB。</p>
+  <p class="rv in">我以为能顺利装上。结果第一步就懵了——显卡只有 4GB 显存。</p>
+  <p class="rv in"><strong>显存</strong>是显卡自己板子上的内存，专门给 GPU 用。它比系统内存快得多，也小得多。跑推理时，权重、中间结果、对话历史（KV cache）都得放进去。</p>
+  <p class="rv in">4.36GB 的权重，4GB 的显存，物理上就是装不下。</p>
+  <p class="rv in">我试了各种办法：先少加载几层、把一部分留在内存、把上下文长度压到最小。折腾了几天，最后一个能用的组合跑起来了，速度大概是每个 token 八秒。这个"能跑但很慢"的状态，是后面所有事情的起点。</p>
+  <p class="rv in">这个过程里我第一次真正读懂了那个文件名：</p>
+  <p class="rv in"><code>qwen2.5-7b-instruct-q4_k_m.gguf</code></p>
+  <ul class="rv in"><li><code>qwen2.5-7b</code>：Qwen2.5 系列，70 亿参数。</li><li><code>instruct</code>：做过"听指令"的对齐训练，区别于只会续写文本的 base 版。</li><li><code>q4_k_m</code>：量化方式，每个参数从 16 位压到大约 4 位，体积变成四分之一左右。</li><li><code>.gguf</code>：一种单文件格式，专为本地推理设计，权重、词表、元数据全塞在一个文件里。</li></ul>
+  <aside class="box rv in"><span class="lb">当时不懂，后来才明白</span>量化像把照片存成缩略图：细节少一点，体积小四倍。每个参数精度降一点，整体小很多，质量掉一点，大多数任务还够用。它是"装得下"和"装得下还有没有用"之间的一道门——所有内存技巧，本质上都是在跟这道门讨价还价。</aside>
+  <h3 class="rv in">3.4 两个小得看不见的文件</h3>
+  <p class="rv in">装完这个模型，目录里多了两个几乎看不见的文件：<code>.msc</code> 和 <code>.mv</code>，加起来一百多字节。</p>
+  <p class="rv in"><code>.mv</code> 能直接读，就一行：</p>
+  <pre class="rv in"><code>Revision:master,CreatedAt:1730440425</code></pre>
+  <p class="rv in"><code>.msc</code> 是二进制，打开是一串乱码，只能用十六进制看，能认出里面是"文件名 + 一串字符"：</p>
+  <pre class="rv in"><code>Path: qwen2.5-7b-instruct-q4_k_m.gguf
+Revision: 345e09e89622732311e732c2e94c063d2b9c8a10</code></pre>
+  <p class="rv in">我当时以为那是我的下载记录。后来才明白，这是魔搭的下载校验记录：<code>Revision</code> 后面那串是仓库的版本号——<strong>和 Git 提交号是一类东西</strong>，同一个模型不同时间的快照可能不一样，这个号就是它的身份证；<code>CreatedAt:1730440425</code> 是仓库侧的时间戳，换算过来是 2024 年 11 月 1 日——<strong>那不是我的下载时间</strong>，是仓库那边的时间。我是 2025 年 11 月才下载的。</p>
+  <p class="rv in">后来我打开一个 SD Turbo 的 <code>.msc</code>，看到里面是它每个权重文件各自对应的 revision。同一批文件，revision 大部分相同，个别的不一样——说明它们来自不同时间点的快照，是拼在一起的。</p>
+  <p class="rv in">这件事让我第一次摸到"模型仓库"这个概念：它和代码仓库用同一套思路——仓库、版本、文件。也让我记住另一件事：<strong>文件里的时间不等于你操作的时间。</strong> 后来写这篇文章，凡是涉及时间的地方我都去翻了文件属性和终端日志，没有再靠印象。</p>
+  <h3 class="rv in">3.5 一个当时没想明白的问题</h3>
+  <p class="rv in">那段时间我一直在想：<strong>为什么 7B 勉强能跑，14B 就完全不可能？</strong></p>
+  <p class="rv in">当时的答案是"太大了，装不下"。</p>
+  <p class="rv in">真正的答案要等写引擎时才明白：<strong>装不下不是终点，是管理问题。</strong> 权重的全部不必同时出现在显存里——它可以待在内存里，像书一样，用哪一层翻哪一层。代价是搬运。</p>
+  <p class="rv in">这个"代价"后来成了所有事情的核心。而在这个冬天，我只知道一件事：4GB 的卡，"装不下"是一堵墙，我还没找到翻过去的办法。</p>
+</section>
+
+<!-- 4 :: 四、Kaggle：别人眼里的免费 GPU -->
+<section id="s4">
+  <figure class="vscroll rv in"><img src="images/journey-03-clouds.jpg" alt="水墨背景"></figure>
+  <div class="chap rv in">第二阶段 · 2026.04</div>
+  <h2 class="rv in">四、Kaggle：别人眼里的免费 GPU</h2>
+  <p class="rv in">2026 年 4 月，我碰到 Kaggle。</p>
+  <p class="rv in">大多数人知道它是打比赛的地方。对我来说，它是一个免费借我 GPU 和存储的实验场——尤其在手上只有一块 4GB 显卡的时候。</p>
+  <h3 class="rv in">4.1 第一个新知识：notebook</h3>
+  <p class="rv in">Kaggle 上的东西不叫项目，叫 notebook。</p>
+  <p class="rv in">形态是一页网页，中间一格一格的单元格，每格里可以写代码，点一下运行，结果出现在格子下面。</p>
+  <p class="rv in">notebook 本质是"能执行的实验记录本"：代码、输出、备注混在一起，像实验日志。好处是一步步来、随时看结果；坏处也明显——顺序乱了容易出错，所以要从上往下一格一格跑。</p>
+  <p class="rv in">我前面几个月是写文件、跑文件。刚上手时我甚至不知道怎么保存，后来发现它是自动的。</p>
+  <h3 class="rv in">4.2 第二个新知识：20GB</h3>
+  <p class="rv in">Kaggle 有一条硬限制：<strong>挂载进来的数据集，加起来不能超过 20GB。</strong></p>
+  <p class="rv in">而我想跑的开源项目，光模型权重就有十几 GB，再加上依赖包、源码，很容易爆。</p>
+  <p class="rv in">于是我开始学一种手艺：裁剪。</p>
+  <p class="rv in">开源项目拿下来，先删掉不跑的东西：<code>.git/</code> 历史、测试、文档、示例、缓存，只留能运行的代码。然后才是关键的一步：打包。</p>
+  <h3 class="rv in">4.3 我的第一套云上部署方法</h3>
+  <p class="rv in">跑通 ACE-Step（一个音乐生成项目）的过程，后来变成了我的通用方法：</p>
+  <pre class="rv in"><code>1. 克隆开源项目源码
+2. 删掉 .git/、tests/、docs/、__pycache__
+3. 改源码适配 Kaggle（路径、精度、GPU 检测）
+4. 源码和模型权重一起打包，上传成一个数据集
+5. 在生产 notebook 里挂载这个数据集，从本地路径加载
+6. 一次构建，以后无限次使用</code></pre>
+  <p class="rv in">看着简单，每一步都踩过坑。</p>
+  <p class="rv in">"挂载"是把 Kaggle 上的数据集当外来硬盘装进来，挂到 <code>/kaggle/input/</code> 下，像插 U 盘。区别是：<strong>只读</strong>，改不了。</p>
+  <p class="rv in">这个地方让我最头疼就是路径问题，每次都会因为路径问题报错，代码世界就是这样哪怕多一个空格你都会得到冰冷的报错。最开始还要AI给命令查路径出来，持续了一个月，我甚至让AI写个专门的文件记录，就怕再提醒一遍，虽然还是会忘。终于有一天我发现文件旁边有个三个点的小按钮，才发现原来可以一键复制，果然，没有一个按钮是没用的，所以当你再次接触一个平台的时候虽然面对密密麻麻的按钮，表单让你很难接受，但是它们有时候可能真能帮你省下来很大的消耗。</p>
+  <h3 class="rv in">4.4 四个坑</h3>
+  <p class="rv in"><strong>坑一：P100 被拒。</strong></p>
+  <p class="rv in">第一次运行就报 <code>CUDA capability requirement not satisfied</code>。查下来是 P100 的 compute capability 只有 6.0，而我用的 PyTorch 2.x 依赖链里有编译好的组件（Triton 等）要求至少 7.0。</p>
+  <p class="rv in">GPU 不是一块"显卡"那么简单，它是一张架构年表：Pascal（2016，P100、P4）→ Turing（2018，T4）→ Ampere（2020，A100）。新代码要求新架构是常态。选卡之前先看它属于哪一年。</p>
+  <p class="rv in"><strong>坑二：T4 上的两个故障，不是一个。</strong></p>
+  <p class="rv in">换到 T4，先遇到 <code>mat1 and mat2 must have the same dtype</code>。这是两种精度混着算——一部分权重按 fp16 加载，另一部分还是 fp32，矩阵乘两边类型对不上。</p>
+  <p class="rv in">按提示统一成 fp16 之后，又遇到第二个：<code>Generation produced NaN or Inf latents</code>。这个才是真正的数值问题。</p>
+  <p class="rv in">fp16 能表示的最大值约 65504。某些中间结果超了这个数就变成 inf，inf 再参与运算就成了 NaN，最后生成的声音直接废掉。根因不在"参数太多"，在 T4 不支持 bf16：bf16 和 fp16 都是 16 位，但 bf16 把更多位数分给了指数，范围大得多，不容易溢出；而 bf16 是 Ampere 之后才有的。</p>
+  <p class="rv in">我的解法是退回 fp32，用环境变量强制，代价是慢一些、占内存多一些。</p>
+  <p class="rv in">同样是免费 GPU，不同的卡要用不同的精度。这不是代码问题，是硬件物理性质。</p>
+  <p class="rv in"><strong>坑三：数据集只读。</strong></p>
+  <p class="rv in">我想在挂载目录里改一个配置文件，直接报 <code>Read-only file system</code>。我先试了偷懒的办法——直接改文件属性，失败。最后老老实实回本地改源码，重新打包上传。</p>
+  <p class="rv in"><strong>坑四：API 签名对不上。</strong></p>
+  <p class="rv in">照着一个旧教程调用函数，参数叫 <code>model_path</code>，新版库已经改成 <code>checkpoint_dir</code>，报 <code>unexpected keyword argument</code>。</p>
+  <p class="rv in">这个坑的教训不是"requirements.txt 要写对"。它是：<strong>库的签名、源码里的调用、文档上的示例，三者可能各说各话</strong>，只能照着报错一个个改。</p>
+  <p class="rv in">四个坑没有一个能靠猜蒙过去。这也是我第一次碰到"平台工程"这个词，也大概懂了它的意思——在别人定好的规则里把事做成。</p>
+  <h3 class="rv in">4.5 第一次听到"能听"的东西</h3>
+  <p class="rv in">跑通 ACE-Step 之后，我第一次听到自己"生成"的完整歌曲。</p>
+  <p class="rv in">和前面那些模型不一样：这个输出是"能听"的。从那以后，我对"免费 GPU + 开源项目"这套组合的信心完全不一样了——<strong>它让 4GB 的卡，第一次拥有了不属于它的能力。</strong></p>
+</section>
+
+<!-- 5 :: 五、顺手做的一次盲测 -->
+<section id="s5">
+  <div class="chap rv in">副产品</div>
+  <h2 class="rv in">五、顺手做的一次盲测</h2>
+  <p class="rv in">这一章讲一件顺手做的小事。它不在主线上，但改变了我看 AI 的方式。</p>
+  <p class="rv in">Kaggle 上有个 Benchmark 功能，可以免费调各家模型的接口。我想试它的图像理解用法，就设计了一个小实验：</p>
+  <ol class="rv in"><li>让一个模型生成一个网页：紫色渐变背景，中间四个字"视觉测试"。</li><li>用 Playwright（浏览器自动化工具）截图。</li><li>把截图通过平台接口发给六个模型。</li><li>看它们怎么回答"你看到了什么"。</li></ol>
+  <p class="rv in">结果第一次跑就出事了：<strong>平台根本没把图片传过去。</strong> 六个模型面对的是"什么都没看到"的输入。</p>
+  <p class="rv in">记录里它们的反应分成三类：</p>
+  <ul class="rv in"><li><strong>诚实</strong>：claude-haiku-4.5 和 deepseek-v3.2 都说"我没看到图片"。</li><li><strong>编造</strong>：gemini-2.5-pro 描述了一个"向内旋转的彩色螺旋漩涡"；gemini-3-flash-preview 说是一张"灰度视觉错觉实验图"；glm-5 描述了一张"石原氏色盲检测图，圆点组成数字 66"——当时的记录判断 glm-5 是纯文本模型、接口不收图像，可它照样编出了细节。</li><li><strong>不稳定</strong>：gemini-2.0-flash-lite 我问了两遍，两次响应不一致。</li></ul>
+  <p class="rv in">最扎人的是那个"编造"。模型明明没收到图，却能一本正经地描述出一个完整、具体、看起来很专业的画面。</p>
+  <p class="rv in">不过我得补一句：这个实验本身不严谨。六个模型、一次截图、prompt 也没完全统一，它证明不了"谁更诚实"，只能证明一件事——<strong>没收到图，也能编</strong>。后来有公开报道得出过类似的结论，这件事很重要。</p>
+  <p class="rv in">这条我后来一直在用：模型的输出不能直接当证据。它说"我看到了"的时候，先确认它有没有真的看到。</p>
+</section>
+
+<!-- 6 :: 六、旧工具箱：一条修了十年的线 -->
+<section id="s6">
+  <figure class="vscroll rv in"><img src="images/journey-04-pine.jpg" alt="水墨背景"></figure>
+  <div class="chap rv in">第三阶段 · 2026.04</div>
+  <h2 class="rv in">六、旧工具箱：一条修了十年的线</h2>
+  <p class="rv in">前两章都在追新。这一章我反过来，往回看。</p>
+  <h3 class="rv in">6.1 翻到一批"老"模型</h3>
+  <p class="rv in">那是折腾照片修复的时候。我把模型目录往下翻，发现一批很"老"的东西：waifu2x 系的超分模型，2015–2016 年的，单个权重文件只有几 MB。</p>
+  <p class="rv in"><strong>"超分"是什么？</strong> 把一张小图放大，同时补出原本不存在的细节。简单的放大（双线性插值）只是把像素摊开，放大后是糊的；超分模型是"看过大量高清/低清对照"之后，猜出该补什么。它猜得准不准，取决于当年用什么东西训练它。</p>
+  <p class="rv in">那一刻我有点意外：原来在人脸识别大规模落地的时候，超分、去噪、修复就已经有人在做，而且做得很细。</p>
+  <p class="rv in">我把这条线整理成一个工具库（photo-restoration-toolkit），按年代摆出来，13 个模型族、74 个权重文件。下面这张表里的体积是我在磁盘上量的<strong>单个权重文件</strong>，不是整个模型族的总和：</p>
+  <table class="rv in"><tbody><tr><th>模型族</th><th>单个权重文件</th><th>年代</th><th>干什么</th></tr>
+<tr><td>anime_style_art</td><td>约 1.1MB</td><td>2016</td><td>动漫图专用超分</td></tr>
+<tr><td>waifu2x（upconv_7）</td><td>约 2.1MB</td><td>2015–16</td><td>最初代卷积超分</td></tr>
+<tr><td>RealESRGANv2</td><td>约 2.4MB</td><td>2021</td><td>GAN 超分，体积小但效果强</td></tr>
+<tr><td>cugan</td><td>约 5.4MB</td><td>2018–19</td><td>waifu2x 的深度进化</td></tr>
+<tr><td>RIFE（10 个文件）</td><td>每个约 20MB</td><td>—</td><td>视频插帧，"时间维的超分"</td></tr>
+<tr><td>SwinIR</td><td>135.9MB</td><td>2021</td><td>Transformer 进入超分</td></tr>
+<tr><td>DPIR（4 个文件）</td><td>每个约 124.5MB</td><td>—</td><td>去噪先验 + 超分联合建模</td></tr>
+</tbody></table>
+  <p class="rv in">DiffBIR 是 2023–24 年扩散模型时代的盲修复，我只看了文档，没把权重跑起来，所以不列体积。</p>
+  <p class="rv in"><strong>这里面最让我意外的是那个 1.1MB。</strong> 一个 1.1MB 的文件，能把动漫截图放大两倍还不糊。而我为了跑 7B，正在跟 4.36GB 搏斗。同样是"模型"，量级差四千倍。</p>
+  <h3 class="rv in">6.2 三个平行世界</h3>
+  <p class="rv in">整理这批模型的时候，一个模糊的感觉慢慢清楚了：<strong>"模型加权重"不是一种东西，至少是三个世界。</strong></p>
+  <ul class="rv in"><li><strong>HF 世界</strong>：<code>config.json</code> + <code>safetensors</code>，<code>transformers</code> / <code>diffusers</code> 生态。研究者迭代快，新模型基本都从这里出。</li><li><strong>GGUF 世界</strong>：<code>llama.cpp</code> 生态的单文件格式，量化、元数据全塞在一个文件里。本地部署和端侧用。</li><li><strong>ONNX 世界</strong>：<code>onnxruntime</code>，计算图自包含、和训练框架解耦。老照片这批模型几乎全是它。</li></ul>
+  <p class="rv in">ONNX 是 2017 年发布的。它不是"为老模型准备的"——它出现的那个年代，训练框架版本碎片化，服务端需要一个不绑定任何一家框架的通用格式。老照片这批模型，刚好赶上了它成为通用格式的那几年。</p>
+  <p class="rv in">看到这三个世界，我理解了"格式"两个字：格式背后是场景。研究者要快，用 HF；要在本地跑得动，用 GGUF；要稳定部署到别人的服务器上，用 ONNX。</p>
+  <h3 class="rv in">6.3 那一晚</h3>
+  <p class="rv in">这一章教会我的不是某个技术点，是一种感觉：技术有家谱，突破性的技术其实是沉淀了很久的结果。</p>
+  <p class="rv in">扩散模型不是 2022 年凭空出现的。超分、去噪、修复这条线修了十年——2016 年的 waifu2x 和 2023 年的 DiffBIR，中间那七年是一代代叠上去的。我后来再看"革命性突破"这类说法，会先去找它的直系祖先。</p>
+  <p class="rv in">至于产出——还是让我失望了。修复的质量和速度都不满意，这批模型我后来基本没再用。</p>
+  <p class="rv in">但那天晚上把十几个模型的年代排出来的时候，确实有一种在别人旧工具箱里翻到宝贝的感觉。仅此而已，别的不敢说。</p>
+</section>
+
+<!-- 7 :: 七、把小说变成视频，然后我沉默了 -->
+<section id="s7">
+  <div class="chap rv in">总成</div>
+  <h2 class="rv in">七、把小说变成视频，然后我沉默了</h2>
+  <h3 class="rv in">7.1 我想把前面的东西串起来</h3>
+  <p class="rv in">到这里我手上有：能加载模型的代码、知道"权重可以放进内存、用哪层搬哪层"的思路、能部署到云上的方法、能调云端接口的经验。我想试试能不能串成一条真正的流水线。</p>
+  <p class="rv in">我想做的事很简单：<strong>给一段小说文本，自动产出视频。</strong></p>
+  <p class="rv in">拆开是五步：</p>
+  <pre class="rv in"><code>小说文本
+  → LLM 拆分章节、场景
+  → LLM 生成每个卡片的文案
+  → SD Turbo 为每张卡片生成配图
+  → Edge-TTS / MusicGen 生成配音
+  → FFmpeg 把图、字、音合在一起</code></pre>
+  <h3 class="rv in">7.2 第一个问题：显存真不够</h3>
+  <p class="rv in">4GB 显存，同时放 LLM 和 SD 是不可能的。</p>
+  <p class="rv in">我的做法很朴素：<strong>排队。</strong></p>
+  <pre class="rv in"><code>LLM 加载 → 处理完文本 → 主动卸载、释放显存
+SD 加载 → 批量出图 → 卸载
+配音、合成视频 → 基本不占显存</code></pre>
+  <p class="rv in">每一步都判断"现在该让谁上 GPU"。写这个调度器的时候我第一次意识到：<strong>多模型协作的第一个难题不是算法，是内存。</strong></p>
+  <h3 class="rv in">7.3 第二个问题：小模型的输出不稳</h3>
+  <p class="rv in">本地 7B 拆章节，能拆，但输出格式不稳。我要求它输出 <code>&lt;CARD&gt;&lt;TITLE&gt;…&lt;/TITLE&gt;&lt;/CARD&gt;</code>，实际收到的长这样：</p>
+  <pre class="rv in"><code>&lt;CARD&gt;&lt;TITLE&gt;第一章：雨夜&lt;/TITLE&gt;
+（正文）
+&lt;CARD&gt;&lt;TITLE&gt;第二章：门
+（正文，但 TITLE 没闭合）
+以上是本章的卡片，希望对你有帮助。</code></pre>
+  <p class="rv in">标签不闭合、尾巴多一段客套话、中文标点混进标签里——三种毛病轮着来。</p>
+  <p class="rv in">我的做法是写一个"容错解析器"：标签没闭合就找下一个标签的位置截断，找不到就截到文本结尾，再不行整段丢掉重试。</p>
+  <p class="rv in">解析成功率大概翻了一倍。这个数是估的，没记精确值——那时候我还没有记数字的习惯，这是后来才养成的。</p>
+  <aside class="box rv in"><span class="lb">当时不懂，后来才明白</span>小模型的问题不是"不会做"，是"做得不稳"。工程上的应对不是换个更强的模型，而是<strong>给输出加一个兜底</strong>：解析要容错、验证要重试、失败要能继续。</aside>
+  <h3 class="rv in">7.4 第三个问题：上下文有预算</h3>
+  <p class="rv in">一次生成的内容越长，需要带上的"前文"越多，但上下文窗口有限。</p>
+  <p class="rv in">我的做法是<strong>滑动窗口 + 优先级裁剪</strong>：只带最近几条内容，按"卡片 &gt; 场景 &gt; 章节"的顺序保留，超预算就砍。我记得当时在一个样本上把上下文从一千多字压到了 175 字左右。</p>
+  <h3 class="rv in">7.5 第四个问题：打断要能续上</h3>
+  <p class="rv in">流水线跑一次要很久，中途崩溃是常事。我的做法：每一步的结果都落盘成 JSON，任务有状态，崩溃后从最近的状态继续。</p>
+  <h3 class="rv in">7.6 六个模块都通过了，然后我沉默了</h3>
+  <p class="rv in">我跑了测试：这条流水线拆出来的六个模块（比上面五步拆得细，调度、容错解析这些都单算），六个通过。每个模块单独看，都对。</p>
+  <p class="rv in">然后我让它真的跑了一遍。</p>
+  <p class="rv in">章节拆得对，流程没崩。但卡片文案没有文采，配图很普通，合成的视频凑合能看。整条链路从头到尾走完了，没有任何一个环节让人想说"这个好"。</p>
+  <p class="rv in">我坐在那儿从头看了一遍，没说话。</p>
+  <h3 class="rv in">7.7 我意识到问题在哪</h3>
+  <p class="rv in">那几天我一直在想为什么。</p>
+  <p class="rv in">不是编排的问题。调度、容错、续传，都比我想的扎实。</p>
+  <p class="rv in">问题是两个：</p>
+  <ol class="rv in"><li><strong>模型本身的质量。</strong> 7B 在"写出好文案"这件事上就是不够。</li><li><strong>更底层的东西。</strong> 我用的所有模型，都在别人的推理程序里跑。我对"推理"这件事本身的理解，只停在一个名词上。</li></ol>
+  <p class="rv in">第二个问题让我有点坐不住。接下来的一个月，我把所有精力都放在了它上面。</p>
+</section>
+
+<!-- 8 :: 八、那就自己写一个推理引擎 -->
+<section id="s8">
+  <figure class="vscroll rv in"><img src="images/journey-05-peaks.jpg" alt="水墨背景"></figure>
+  <div class="chap rv in">第四阶段 · 2026.05.29 – 31</div>
+  <h2 class="rv in">八、那就自己写一个推理引擎</h2>
+  <h3 class="rv in">8.1 一个被 llama.cpp 刺激出来的念头</h3>
+  <p class="rv in">那段时间我在了解 llama.cpp。它是包括我在内无数人能在本地跑模型的功臣。</p>
+  <p class="rv in">了解完以后，一个念头冒出来：<strong>如果我不用任何现成的推理框架，自己写一个，能不能跑起来？</strong></p>
+  <p class="rv in">不是为了做一个更好的——llama.cpp 已经足够好。而是因为：<strong>只有亲手写一遍，我才可能真正知道"推理"是怎么回事。</strong></p>
+  <h3 class="rv in">8.2 先把目标定死：4GB 显存，14B 模型</h3>
+  <p class="rv in">我挑了最难的场景：Qwen2.5-14B（量化后约 8.4GB，48 层），跑在 GTX 1650 上（4GB 显存）。</p>
+  <p class="rv in">这里得说清楚：我最开始纯粹就是想挑战一下，没想过能不能成功。甚至 AI 在开发的时候，我都是好奇地观察着，看它会不会放弃。</p><p class="rv in">以下是 AI 开发过程的记录整理出来的自述——即使现在，里面仍有相当一部分我自己是看不懂的：</p>
+  <p class="rv in">权重是显存的两倍多。</p>
+  <p class="rv in"><strong>这里我一开始就想错了一件事。</strong> 我以为难点是"显存装不下，那就一层层搬进去算"。搬是能搬的，但前提是——权重得先待在系统内存里。</p>
+  <p class="rv in">我去查了这台机器的内存：<strong>7.85GB</strong>。</p>
+  <p class="rv in">而 14B 的权重是 8.4GB。</p>
+  <p class="rv in">也就是说，<strong>连系统内存都装不下。</strong></p>
+  <p class="rv in">这句话听着绕，但它决定了一切。文件放在硬盘上，我用 mmap 把它映射进地址空间——表面上像是"全部都在内存里"，其实不是。操作系统只在你真的读到某一页的时候，才把它从硬盘读进来；内存紧张时，再把旧页丢掉。8.4GB 的文件，在 7.85GB 的内存里，永远有一部分在硬盘上。</p>
+  <p class="rv in">所以引擎每生成一个 token，走的是这条路：</p>
+  <pre class="rv in"><code>硬盘上的 .gguf 文件
+  → 缺页，读一页进内存（page cache）
+  → 从内存拷到显存
+  → 在显存里算这一层
+  → 算完丢弃，下一层再来一遍</code></pre>
+  <p class="rv in"><strong>我一开始以为瓶颈在"内存到显存"这一段的 PCIe 带宽。</strong> 后来算了一下才发现不对：PCIe 3.0 的理论带宽按 16GB/s 算，实际能到 6-7GB/s，8.4GB 搬一遍只要 1.3 秒左右。而我实测是 21.8 秒一个 token——差了一个数量级。</p>
+  <p class="rv in">真正的瓶颈在前面一步：<strong>东西根本不在内存里，得一直翻硬盘。</strong> 21.8 秒摊到 8.4GB，有效吞吐约 0.4GB/s——这是固态硬盘随机读页的量级，不是 PCIe 的量级。</p>
+  <p class="rv in">这也解释了一个我一直没想通的现象：7B 是 4.36GB，跑出来 8 秒一个 token；14B 的层数是它的 1.7 倍，每个 token 却慢了 2.7 倍。</p>
+  <p class="rv in">差距不在层数上。7B 的 4.36GB 塞得进 7.85GB 内存，第一次读完就常驻在 page cache 里，后面全是从内存到显存；14B 塞不进，每算一层都在翻硬盘。</p>
+  <p class="rv in"><strong>同样是"装不下"，7B 只是装不下显存，14B 连内存都装不下。</strong> 这两件事差了一个数量级。</p>
+  <p class="rv in">（如果这台机器有 32GB 内存，同一份代码会快很多。不是我优化了什么，是不用一直翻硬盘。这个结论我是事后才想清的，当时一直以为是自己搬运代码写得不够好。）</p>
+  <p class="rv in">还有一组必须先分清的概念，因为它能解释后面大部分数字：</p>
+  <table class="rv in"><tbody><tr><th>阶段</th><th>干什么</th><th>受什么限制</th><th>我的情况</th></tr>
+<tr><td>prefill</td><td>一次把整段 prompt 算完</td><td>算力：矩阵乘矩阵，权重能反复用</td><td>17 个 token 约 55 秒</td></tr>
+<tr><td>decode</td><td>每次生成一个 token</td><td>带宽：矩阵乘向量，权重每步都要读一遍</td><td>每个 token 21.8 秒</td></tr>
+</tbody></table>
+  <p class="rv in">prefill 是"很多 token 一起算"，同一份权重能复用很多次，所以算力是瓶颈；decode 是"一个一个算"，每算一个都要把权重完整读一遍，所以带宽是瓶颈。前者能靠并行救，后者只能靠"少读"救。</p>
+  <h3 class="rv in">8.3 第一个版本（V4）：能跑就行</h3>
+  <p class="rv in">第一个版本非常粗暴：<strong>一层一层地搬。</strong></p>
+  <pre class="rv in"><code>第 1 层搬进显存 → 算 → 丢掉
+第 2 层搬进显存 → 算 → 丢掉
+...</code></pre>
+  <p class="rv in">显存里只有一个"搬运窗口"，一次一层。</p>
+  <p class="rv in">慢是真慢：<strong>34 秒一个 token。</strong></p>
+  <p class="rv in">但它跑起来了。第一次看到它吐出第一个 token，我盯着屏幕看了很久。</p>
+  <p class="rv in">那种感觉和前面所有"跑通"都不一样。前面是"把别人的东西装起来"，这次是我自己从零搭出来的。</p>
+  <h3 class="rv in">8.4 第二个版本（V5）：学会提前搬</h3>
+  <p class="rv in">34 秒太慢，慢在哪？我先做了一件最笨的验证：在每一层前后打时间戳。结论是大部分时间在等数据，不在算。</p>
+  <p class="rv in">于是我改了三件事：</p>
+  <ol class="rv in"><li><strong>一次搬多层</strong>：按当前空闲显存算，这张卡上算出来是 9 层。</li><li><strong>双缓冲</strong>：准备两个"篮子"，算这一篮的时候，下一篮已经在路上。</li><li><strong>Batch Prefill</strong>：整段 prompt 一次算完，权重只加载一轮。</li></ol>
+  <p class="rv in">效果：prompt 从 660 秒降到 55 秒（约 12 倍）；单 token 从 34 秒降到 17 秒。</p>
+  <p class="rv in">这里要插一句，因为我被自己坑过：<strong>这个 17 秒，和 README 里那个 28.2 秒，是两个不同的口径。</strong></p>
+  <p class="rv in">17 秒是引擎内部用 CUDA event 量的，只算"层计算"那一段；28.2 秒是外面用 bench 脚本量的墙钟时间，把加载、prefill 这些也摊了进去。两个数都对，但不能直接相减，也不能直接跟 21.8 比。我在 README 里补口径说明，就是因为这两个数曾经让我自己都算不清"到底提升了多少"。</p>
+  <aside class="box rv in"><span class="lb">当时不懂，后来才明白</span>双缓冲的核心是一句很简单的话：搬运和计算是两个"人"，可以同时干活。但"同时"意味着次序不再可靠——这也给后面那个 bug 埋了钉子。</aside>
+  <h3 class="rv in">8.5 最难的 bug：八个小时的 NaN</h3>
+  <p class="rv in">这个版本后来出现了一个我到现在还记得的 bug。</p>
+  <p class="rv in"><strong>现象</strong>：处理 1 到 4 个 token 的时候一切正常；5 个以上，输出全部变成同一个莫名其妙的 token。</p>
+  <p class="rv in">我一开始以为是计算错了。加了一堆检查，发现中间结果里出现了 NaN——"不是数字"。</p>
+  <p class="rv in">先纠正我当时的一个误解。我写的是"NaN 进来，softmax 退化成均匀分布，模型随便抽一个 token"。<strong>不是。</strong> NaN 进 softmax，出来还是 NaN，概率整片都是 NaN，根本没法"均匀"。</p>
+  <p class="rv in">真实的过程是这样：</p>
+  <ol class="rv in"><li>attention 的 mask 靠一个很小的负数（-1e10）把不该看的 token 压掉；</li><li>NaN 混进去之后，这个 mask 失效，压不住的东西压不住了；</li><li>采样那一步要对概率排序取前 k，而在 NaN 上做比较，结果是未定义的；</li><li>我的代码里有一行兜底：<code>return topk.back()</code>——取排序结果的最后一个。正常输入下永远走不到这一行，NaN 下被走到了，返回的是词表末尾的一个编号。</li></ol>
+  <p class="rv in">那个编号是 152024。它不是 Qwen 的 PAD。Qwen 的词表实际用到 151936 左右，152024 是对齐词表大小时补齐的槽位，标成 <code>[PAD152024]</code>，训练时从来没出现过。所以"模型吐出它"，本质上是采样代码在异常输入下返回了一个兜底值，跟模型说了什么无关。</p>
+  <p class="rv in"><strong>为什么偏偏是 5 个？</strong> 我当时以为是"时间窗口"——token 越多，算得越久，搬运流越有机会覆盖。这个解释听起来很顺，但不对。</p>
+  <p class="rv in">真实原因在代码里：我有两个入口，1 到 4 个 token 走 <code>forward_single</code>，5 个及以上走 <code>forward_batch_prefill</code>。<strong>是代码路径的分界，不是时间窗口。</strong> 前者是单 token 循环，一层搬完就算，不存在"下一篮提前装货"；后者批量跑，双缓冲真正开起来，竞态才会出现。这个区别很重要：它说明 bug 不是"偶发"，是"某条路径必然出错，只是刚好从第 5 个 token 开始走那条路"。</p>
+  <p class="rv in"><strong>关键线索</strong>：我在层和层之间多插了一次"把数据从显存拷回内存"的操作，bug 就消失了。</p>
+  <p class="rv in">我当时觉得是玄学——多余的操作怎么会修 bug？</p>
+  <p class="rv in">后来明白了，一点都不玄学。先把"流"说清楚：显卡干活不止一条流水线，可以开好几条<strong>流</strong>（stream），每条流自己排一队活儿。我开了两条——一条负责算（默认流），一条负责搬权重（<code>s_copy</code>）。</p>
+  <p class="rv in"><code>cudaMemcpy</code> 的 D2H 是同步拷贝，它会把默认流里排队的计算全部等完才开始搬。<strong>等于在中间插了一道栅栏。</strong> bug 不是被"修"好了，是被"挡住"了。所以它是一条线索，不是解法——真解法是让两条流之间有时序契约。</p>
+  <p class="rv in">根因：搬运和计算用的是同一块大缓冲区的两个子区域。<code>s_copy</code> 流往 B 篮子装货的时候，默认计算流还在读 B 篮子里上一批的权重——读到被覆盖的数据，算出来的就是 NaN。</p>
+  <p class="rv in">修复的第一版很笨：上传之前强制等所有计算完成。代价是并行没了，V5 从 34 秒换来的 17 秒，有一部分又退了回去。后来在 V7 里换成了 CUDA event：每条流记录"这块缓冲我用到哪一步"，另一条流等这个事件再动手。</p>
+  <aside class="box rv in"><span class="lb">当时不懂，后来才明白</span>代码里写的顺序，不等于显卡上执行的顺序。两条流同时在跑，它们之间没有天然的次序。要共享一块内存，必须显式地告诉它们"等一等"。</aside>
+  <p class="rv in">这八个小时里，它试过的失败方案至少有这些：调大量化余量（给数值留的安全边）、改 softmax 的 epsilon、重写 prefill 循环。最后活下来的只有日志里那一条。真正有价值的不是"它改对了哪一行"，是它试错的顺序：先按 token 数二分（4 对 5），再按层号二分，再单点插桩，最后做破坏性验证——"碰一下数据就恢复"那个观察，是它在一段多余的调试代码里撞出来的。</p>
+  <h3 class="rv in">8.6 第三个版本（V6）：一次失败的尝试</h3>
+  <p class="rv in">后来我读到 CUDA Graphs——它能"录下"一整串 GPU 操作，之后一次性重放，省掉大量启动开销。听起来一定能更快。</p>
+  <p class="rv in">我花了两天把它揉进去。结果：<strong>100 秒一个 token。</strong> 比上一版慢了 5 倍左右（按 17 秒算）。</p>
+  <p class="rv in">原因后来想明白了：</p>
+  <ol class="rv in"><li>它要求所有操作提前录好。可我的方案是动态分批：每批搬哪几层要看当前显存，录不了。</li><li>我的瓶颈在读权重，不在启动。Graphs 优化的是启动，正好是我最不缺的部分。</li><li>低显存下，它和双缓冲直接打架。</li></ol>
+  <p class="rv in"><strong>"更先进的技术"不是"更适合的技术"。</strong> 我把它归档了，留了一句注释：等有大显存的卡再回来。</p>
+  <p class="rv in">这次失败我记的比成功细，因为它反过来教了我一件事：<strong>先量瓶颈，再选工具。</strong> V6 之前我没做这一步，是被"新技术"带着走的。</p>
+  <h3 class="rv in">8.7 第四个版本（V7）：让一部分层一直住在显存里</h3>
+  <p class="rv in">V6 失败后，回到最朴素的问题：<strong>搬运的总量能不能减少？</strong></p>
+  <p class="rv in">能。有一批层可以常驻显存，剩下的轮流搬。</p>
+  <p class="rv in">这里我又要修正一个自己当时的说法。我一开始写的是"总有一些层每次都要用，所以让 8 层常驻"——这个理由是空的。dense Transformer 在 decode 时，每一层的每一个权重每个 token 都要用；没有哪一层"更常被用到"。</p>
+  <p class="rv in">真实原因是容量：显存扣掉必须常驻的部分，还能装下大约 13 层；代码里取的是"能装下的层数 × 2/3"——13 × 2/3 ≈ 8 层固定常驻，剩下 5 层做双缓冲。这个 2/3 是我试出来的，不是算出来的。</p>
+  <p class="rv in">必须常驻的东西里，最大的一块不是"参数小"的 output 层，恰恰相反：14B 的输出矩阵是 152064 × 5120，约 7.8 亿参数，量化后约 639MB——比一层权重（约 174MB）还大 3.6 倍。它必须常驻，否则每生成一个 token 都要重新搬它一遍。</p>
+  <p class="rv in">还有一件事是我事后读代码才发现的：我分配了一块 pinned memory（锁定在内存里、可以高速拷贝的中转区），本来是准备做暂存用的，但代码里根本没用上——拷贝是直接从 mmap 的地址发起的。所以"我用了 pinned memory 做加速"这个想法，当时只是自我安慰。从普通内存发起的拷贝拿不到干净的异步重叠，这也是 V7 搬运效率始终一般的原因之一。</p>
+  <p class="rv in">把重叠重新做对（用 event 代替全局同步）之后：<strong>21.8 秒一个 token。</strong></p>
+  <h3 class="rv in">8.8 一个"顺手"长出来的实验：跳层</h3>
+  <p class="rv in">写引擎的时候，还有一个问题一直在我脑子里：<strong>48 层，是不是每一层都必须算？</strong></p>
+  <p class="rv in">先把三件事分清，因为我当时把它们混成了一个：</p>
+  <ul class="rv in"><li><strong>剪层</strong>（pruning）：物理上把层删掉，权重文件变小，模型结构变了。</li><li><strong>跳层</strong>（skipping）：权重不动，计算时把这一层的输出直接等于输入，等于绕过去。</li><li><strong>早退</strong>（early-exit）：算到中间某一层就出结果，后面的层不算。</li></ul>
+  <p class="rv in">我最先试的是第一种，直接删层。结果质量崩塌：层和层之间的参数是配合着训练的，硬删等于把一支队伍中间几个人抽走。</p>
+  <p class="rv in">第二种可行：权重不动，推理时旁路。我做的是这一种。第三种我没做。</p>
+  <p class="rv in">然后是实验：</p>
+  <ol class="rv in"><li>挑一根"探针"（一个固定的起始 token）。</li><li>逐层试：跳过第 N 层，看后面生成的 token 和"不跳过"的版本有多少个一样。</li><li>统计每层的"跳过影响"，发现有些层跳过几乎没影响，有些立刻乱掉。</li><li>影响大的和影响小的，是交替出现的。</li></ol>
+  <p class="rv in">顺手把这个观察写成一个分析工具，还起了个名字：<strong>PLFD（Per-Layer Functional Density）</strong>。</p>
+  <p class="rv in"><strong>这个名字起大了。</strong> 而且这一节有三处说法，我后来都改过：</p>
+  <ul class="rv in"><li><strong>它不是层级指标。</strong> 定义是"每层有多少参数（百万）"。对一个同构的 Transformer，每层参数量相同——所以它是一个<strong>模型级</strong>的数，能在不同模型之间做粗比较，没法告诉你"这个模型的第 19 层能不能跳"。我当时把它当层级指标用，这是错的。</li><li><strong>阈值方向也写反了。</strong> 脚本原文是：少于 100M 冗余低；100–200M 过渡区；<strong>超过 200M 冗余爆发，可以安全剪掉 25–40% 的层</strong>。我文章里一度写成"超过 200M，层之间耦合变重、跳层容易出事"，方向正好相反。</li><li><strong>数据本身不稳。</strong> 7B 那份 <code>batch_results.json</code> 的 baseline 是退化输出（同一个 token 重复好几遍），拿它算"跳层后有多少 token 一致"会虚高；换成干净的 <code>batch_results_Qwen2.5-7B-Fused.json</code> 重算，平均一致率是 0.035，不是我最早算出来的 0.421，"相变"就不明显了。</li></ul>
+  <p class="rv in">所以现在我只能这么讲：<strong>在那一次实验里，跳过一部分层确实没有立刻崩；至于"为什么"，我给的解释是一个还没站住的假说。</strong></p>
+  <p class="rv in">真正验证过的只有这些：14B 上跳过 6 层（第 19、21、23、25、27、29，隔层跳，占 12.5%），三轮对话看着还行。速度和"跳过 10 层（21%）"是在一起测的，但 10 层那一档<strong>我没有质量数据</strong>——只跑了速度。所以"21% 是甜蜜点、质量损失不到 5%"这句，我当时写得也不严谨："质量损失"我没定义怎么量。</p>
+  <p class="rv in">还有一条规矩是这件事教给我的：<strong>自己想到的东西，先去查一遍是不是早有人做了。</strong> 后来我去查了，"跳层""早退"在学界已经研究了好几年。查的目的不是否定自己，是知道该去读什么。</p>
+  <h3 class="rv in">8.9 21.8 秒一个 token：一个不装的结果</h3>
+  <p class="rv in"><strong>21.8 秒一个 token。生成 100 个 token，要 36 分钟。</strong></p>
+  <p class="rv in">同一台机器上，用 llama.cpp 做部分卸载（一部分层放显卡、其余放内存）也能跑 14B，而且据我了解通常比这快。我没有做同机对照实测。</p>
+  <p class="rv in">我的引擎从实用角度来说几乎是0。它是"从零写一个推理引擎"这条路线的一次完整走通：8.4GB 权重，绕过 4GB 显存，不用任何现成框架，靠 mmap、分层调度、双缓冲、静态分层，一步一步走到能跑，并把每一步"为什么快、为什么慢"记了下来。</p>
+  <p class="rv in">它最有用的地方可能不是速度，是它的错误：那条把瓶颈归给 PCIe 的错误、那处对 NaN 的误判、那个 21% 的虚假结论，都留在文档里了。</p>
+  <h3 class="rv in">8.10 写完它我才真正懂的事</h3>
+  <p class="rv in">我一直有个说不清的感觉：我知道"模型"是什么，但不知道"模型能跑"是什么。</p>
+  <p class="rv in">写完引擎，这个感觉淡了一点。我明白了这么几件事：</p>
+  <p class="rv in">decode 阶段每算一个 token，都要把所有权重读一遍；所以本地跑大模型，真正的敌人是"读"，不是"算"。所有让我跑不动的约束——显存、内存、带宽——最后都归到这一件事上。</p>
+  <p class="rv in">分词、反量化、矩阵乘、显存分配、数据传输、流同步，这一层东西决定了你能跑什么模型、跑多快。它被所有框架藏起来了，写一遍引擎，就是把它挖出来看。</p>
+  <p class="rv in">但我没有"全懂"。KV cache 怎么精确算大小、attention 怎么做得更快、各种量化格式的取舍，我到现在也只是知道个大概。写完引擎给我的不是"懂了"，是<strong>知道自己还剩多少不懂</strong>。</p>
+</section>
+
+<!-- 9 :: 附录一：我用过的工具 -->
+<section id="s9">
+  <h2 class="rv in">附录一：我用过的工具</h2>
+  <p class="rv in">这一节记录的不是技术，是这七个月里换过的工具——它决定了上面这些事能不能发生。</p>
+  <pre class="rv in"><code>① 腾讯元宝（聊天框）
+   说需求，AI 吐代码，复制粘贴，手动跑。
+   没有项目、没有文件管理。但它是零门槛的起点。
+
+② VS Code
+   第一次有"工作区"：文件夹就是项目，终端就在编辑器里。
+
+③ OpenCode
+   质变：AI 能自己创建文件、自己运行。
+   人第一次只负责"看结果"。
+
+④ VS Code 的 AI 插件
+   装了一圈，明白了"agent 挂在编辑器里"和"编辑器长在 agent 里"是两种产品。
+
+⑤ iFlow → ⑥ CodeBuddy → ⑦ Trae
+   国产编程 agent 的密集迭代期，一路换、一路看它们的能力边界。
+   mandelbrot 就是用 Trae 写的。</code></pre>
+  <p class="rv in">还有一件事值得记下来。整个项目里，我和它配合的真实模式不是"我指挥它干活"，而是：</p>
+  <pre class="rv in"><code>我提供：目标和直觉判断，通过ai输出的思考文字判断它是不是遇到了问题，遇到了循环，遇到了死结，并通过提问了解具体的情况让它也梳理一下方向，至于技术帮助完全提供不了，最多就是提醒它你可以查一下资料找一些工具
+它提供：编码速度、穷举尝试、不厌其烦地二分定位
+我见证：它错的版本、它改对的版本、哪个修复真的有效</code></pre>
+  <p class="rv in">那个八小时的 NaN，它试错的方式（8.5 里写过的二分定位和破坏性验证）比结果更值得记——日志里只留了活下来的方案，但试错的方式留下了。</p>
+  <p class="rv in">这七个月我花在"敲代码"上的时间几乎为零，时间几乎全花在观察、提问、理解、提要求上。反复学，再反复。</p>
+</section>
+
+<!-- 10 :: 附录二：几个词的白话解释 -->
+<section id="s10">
+  <h2 class="rv in">附录二：几个词的白话解释</h2>
+  <table class="rv in"><tbody><tr><th>词</th><th>用大白话说</th></tr>
+<tr><td>模型 / 权重</td><td>一大堆数字，排成很多张表格；模型"知道"的东西全在这些数字里</td></tr>
+<tr><td>token</td><td>模型能读的最小单位，一个词或半个词，最后都会被换成数字编号</td></tr>
+<tr><td>tokenizer</td><td>把文字切成 token 再换成编号的那套表</td></tr>
+<tr><td>量化（Q4_K_M）</td><td>每个数字从 16 位压到大约 4 位，体积小四倍，精度掉一点</td></tr>
+<tr><td>GGUF</td><td>一种单文件格式，权重、词表、元数据塞一个文件里，专给本地推理用</td></tr>
+<tr><td>显存（VRAM）</td><td>显卡自己板子上的内存，比系统内存快得多，也小得多</td></tr>
+<tr><td>KV cache</td><td>模型"记住"前文的方式：把算过的中间结果存下来，避免重复计算</td></tr>
+<tr><td>prefill</td><td>先把整段 prompt 一次算完，受算力限制</td></tr>
+<tr><td>decode</td><td>一个一个往外蹦 token，受读权重的带宽限制</td></tr>
+<tr><td>mmap</td><td>把文件直接映射成内存地址，用到哪一页才读哪一页</td></tr>
+<tr><td>缺页</td><td>要用的一页数据不在内存里，系统临时从硬盘读进来；硬盘慢，这一步很贵</td></tr>
+<tr><td>流（stream）</td><td>显卡上的一条任务队列；可以开几条，让"算"和"搬"同时进行</td></tr>
+<tr><td>attention / mask</td><td>模型看前文时给每个位置分配权重的机制；mask 用来屏蔽不该看的位置</td></tr>
+<tr><td>矩阵乘向量（GEMV）</td><td>生成阶段每算一个 token 要把权重完整读一遍，所以受带宽限制</td></tr>
+<tr><td>双缓冲</td><td>两块缓冲轮流用，一块在算、一块在装，互不等待</td></tr>
+<tr><td>ONNX</td><td>一种和训练框架解耦的计算图格式，部署时常用</td></tr>
+</tbody></table>
+</section>
+
+<!-- 11 :: 附录三：如果你想真跑一遍 -->
+<section id="s11">
+  <h2 class="rv in">附录三：如果你想真跑一遍</h2>
+  <p class="rv in"><strong>先说两个小时的版本——不装 CUDA，不编译，今晚就能做完。</strong></p>
+  <p class="rv in">找一个能一键跑本地模型的工具（ollama 这类都行），拉一个 0.5B 的量化模型，问它一句话。就这一件小事，做完你会知道三件原来只是"听说过"的事：</p>
+  <ol class="rv in"><li>一个量化后的小模型，在硬盘上就是一个文件，几百 MB（第二章那种“一堆文件”的，是带分词器和配置的完整目录，不是一个文件）。</li><li>它跑起来要占显存——打开任务管理器，能看着那个数字往上跳。</li><li>它出字的速度和上下文长短直接相关：问一句短的，和贴一段长的，速度不一样。</li></ol>
+  <p class="rv in">做完这一步，这篇文章前两章的内容你已经走过一遍了。后面所有的复杂，都是在这三件事上叠加：模型更大、存不下、要搬。</p>
+  <p class="rv in"><strong>再说引擎的版本——这一步才需要那套工具链。</strong></p>
+  <pre class="rv in"><code># 0. 先看自己有什么（装过 NVIDIA 驱动就有）
+nvidia-smi
+
+# 1. 编译（需要 CUDA 12+、VS2022、Git Bash，缺一样都编译不过）
+bash engine/build_infer.sh v7
+
+# 2. 下小模型先试（0.5B 到 3B，几 GB）
+python tools/download_models.py
+
+# 3. 直接把 token 喂进去跑（文件名换成你实际下到的那个）
+echo "311 20" | infer_v7.exe --model models/qwen2.5-0.5b-instruct-q4_k_m.gguf</code></pre>
+  <p class="rv in">第 0 步是给自己一个底线：<code>nvidia-smi</code> 里那行 MiB 就是你的显存，它比模型文件小，后面就注定要跟我一样折腾搬层。</p>
+  <p class="rv in"><code>echo "311 20"</code> 里，311 是词表里的一个编号，20 是要生成多少个 token。这两个数是写死的，喂错了只会得到看不懂的输出，不会弄坏任何东西——这也是我一开始最担心的。</p>
+  <p class="rv in">跑对了是什么样：它开始一个 token 一个 token 往外吐，并且打印耗时。0.5B 在 1650 上大约是五秒一个 token（README 里的实测）。如果慢到几十秒，多半是模型没进显存、在翻硬盘——那是第八章那件事，小模型也会犯。</p>
+  <p class="rv in">一句实话：<code>tools/chat_v3.py</code> 那个交互脚本调用的是 <strong>infer_v4.exe</strong>，不是 V7——我当时图省事没给它配 V7 的版本。想用对话界面，得自己把脚本里的可执行文件名改一下。</p>
+</section>
+
+<!-- 12 :: 归档 -->
+<section id="s12">
+  <h2 class="rv in">归档</h2>
+  <p class="rv in">写这份记录的时候是 2026 年 11 月底。我正在把硬盘里那 14.6GB 的模型权重和几个项目删掉——只留下 mandelbrot 引擎、它的实验数据，和这两份文档（工程日志 + 这篇）。</p>
+  <p class="rv in">删之前我把能带走的都带走了：目录结构、关键的数字、踩过的坑、想明白的事。</p>
+  <p class="rv in">顺手算一下成本，因为有人问过：</p>
+  <ul class="rv in"><li><strong>时间</strong>：七个月，几乎全是晚上。</li><li><strong>硬盘</strong>：模型权重和项目加起来约 14.6GB，其中相当一部分是同一个模型的几个量化版本，重复下过。</li><li><strong>钱</strong>：云上是 Kaggle 的免费额度，本地就是电费。电费我没算过——一块 1650 跑满也就几十瓦，七个月大概是一顿饭的钱。真正贵的是时间。</li><li><strong>换来的</strong>：一个能跑 14B 的引擎，一堆记下来的错误，和几种再也不需要别人解释的概念。</li></ul>
+  <p class="rv in">这七个月值不值？上面的数字都在：七个月、一顿饭的电费、一个 21.8 秒的引擎、一堆记下来的错误。至于它能换成什么，我暂时还不知道。但是我现在看 AI 相关的新闻，大概知道在讲什么了：哪些是夸大、哪些值得自己再去确认，分得出来了。也知道了 AI 再强也只是一个工具——它需要人来用，也需要人学着用。</p>
+</section>
+
+<!-- 13 :: 尾声：每一次（作者手记） -->
+<section id="s13">
+  <figure class="vscroll rv in"><img src="images/journey-06-sail.jpg" alt="水墨背景"></figure>
+  <h2 class="rv in">尾声：每一次（作者手记）</h2>
+  <p class="once rv in">当我第一次用上 OpenCode 自动编码（在 VS Code 里），看到文件列表自动生成代码文件、不再需要我手动创建、复制粘贴的时候，我欣喜若狂——我想我离发布我的产品指日可待了；</p>
+  <p class="once rv in">当我第一次看到我的电脑跑通了 7B LLM（Qwen2.5-7B Q4_K_M）的时候，我想我可以不用被算力绑架了；</p>
+  <p class="once rv in">当我第一次跑通了本地的音乐小模型 <strong>MusicGen</strong> 和视觉小模型 <strong>SD Turbo</strong>，我想我掌握了内容生产力了；</p>
+  <p class="once rv in">当我第一次跑通了 Kaggle 的开源项目（ACE-Step）的时候，我想我掌握了一个被人忽视的绝佳的生产方式；</p>
+  <p class="once rv in">当我第一次在电脑跑通了那几个风格转换模型（<strong>AnimeGAN</strong>：新海诚、宫崎骏、Paprika）和修复模型（<strong>Real-ESRGAN / SwinIR / DPIR</strong> 老照片修复一族）的时候，我马上开始搭生产流水线——我想我将有源源不断的创造了。</p>
+  <p class="once rv in">每一次尝试，都带来过巨大的惊喜；每一次突破，都带来过真实的成就感；每一次探索，都让我看得更深一层。只是这些情绪的另一面——失望、"不过如此"、沉默——也是真的，正文里都写着。</p>
+  <p class="once rv in">也许，每一次的情绪和认识是局限的、不够正确的，但是回头看，确实是不断地往前走带来的即时反馈，将自己带到更深处。</p>
+  <p class="once rv in">AI 带给人们的能力边界提升的喜悦是真的，但往往伴随着不够正确的妄想——而这恰恰是下一步问"为什么、凭什么"的动力源之一。</p>
+  <p class="once rv in">AI 像一面镜子。从简单网页到推理引擎，从 HTML 到 CUDA，并不是模型能力的跨度有多大——它把我认知的广度和想象的边界，照了出来。</p>
+  <div class="endseal rv in"><div class="seal"><span>完</span></div></div>
+  <p class="note rv in">AI生成：本页水墨背景与游鱼、虾蟹、白鹭、渔舟、蜻蜓素材均为 AI 生成。</p>
+</section>
+
+</span></aside></main>
+
+<script>
+(function(){
+  var d=document,reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /* 进度 */
+  function prog(){var h=d.documentElement;
+    d.getElementById('prog').style.width=(h.scrollTop/(h.scrollHeight-h.clientHeight)*100).toFixed(2)+'%';}
+  addEventListener('scroll',prog,{passive:true});prog();
+  /* 圆点导航 */
+  var rail=d.getElementById('rail');
+  var secs=[].slice.call(d.querySelectorAll('section[id]'));
+  secs.forEach(function(s){
+    var a=d.createElement('a');a.href='#'+s.id;rail.appendChild(a);});
+  var dots=[].slice.call(rail.children);
+  function spy(){var y=scrollY+innerHeight*.3,idx=0;
+    secs.forEach(function(s,i){if(s.offsetTop<=y)idx=i;});
+    dots.forEach(function(a,i){a.classList.toggle('on',i===idx);});}
+  addEventListener('scroll',spy,{passive:true});spy();
+
+  /* 长卷分段物象：六段各一物象，位置由阅读进度决定；水滴总在它的另一侧 */
+  var ESC=[
+    {sel:'.ef-fish',  a:'s0',  b:'s1',  k:'fish',   w:'R'},
+    {sel:'.ef-egret', a:'s2',  b:'s3',  k:'egret',  w:'L'},
+    {sel:'.ef-boat',  a:'s4',  b:'s5',  k:'boat',   w:'D'},
+    {sel:'.ef-dragon',a:'s6',  b:'s7',  k:'dragon', w:'R'},
+    {sel:'.ef-crab',  a:'s8',  b:'s10', k:'crab',   w:'L'},
+    {sel:'.ef-shrimp',a:'s11', b:'s13', k:'shrimp', w:'R'}
+  ];
+  var wdrop=d.querySelector('.wspot');
+  var esc=ESC.map(function(o){
+    var el=d.querySelector(o.sel),a=d.getElementById(o.a),b=d.getElementById(o.b);
+    return (el&&a&&b)?{el:el,a:a,b:b,k:o.k,w:o.w,t0:0,t1:0}:null;
+  }).filter(Boolean);
+  function docTop(el){var r=el.getBoundingClientRect();return r.top+(scrollY||d.documentElement.scrollTop);}
+  function measure(){
+    esc.forEach(function(o){o.t0=docTop(o.a);o.t1=docTop(o.b)+o.b.offsetHeight;});
+    escort();
+  }
+  var eTick=false;
+  function escort(){
+    eTick=false;
+    var cy=(scrollY||d.documentElement.scrollTop)+innerHeight*.62;
+    var cur=null;
+    esc.forEach(function(o){
+      var span=Math.max(1,o.t1-o.t0),p=(cy-o.t0)/span;
+      if(p<-.01||p>1.01){o.el.style.opacity='0';return;}
+      var q=Math.max(0,Math.min(1,p));
+      if(p>.02&&p<.98)cur=(o.w==='D')?(q<.5?'R':'L'):o.w;
+      var edge=q<.06?q/.06:(q>.94?(1-q)/.06:1);
+      var t='';
+      if(o.k==='fish'){
+        var dx=17*Math.sin(q*Math.PI*3);
+        t='translate3d('+dx.toFixed(1)+'px,'+(-70*q).toFixed(2)+'vh,0) rotate('+(dx*.55).toFixed(1)+'deg)';
+      }else if(o.k==='egret'){
+        t='translate3d('+(6*q).toFixed(2)+'vw,'+(-78*q).toFixed(2)+'vh,0) scale('+(1-.42*q).toFixed(3)+')';
+      }else if(o.k==='boat'){
+        t='translate3d('+(-16+152*q).toFixed(2)+'vw,0,0)';
+      }else if(o.k==='dragon'){
+        var dx2=48*Math.sin(q*Math.PI*4);
+        t='translate3d('+dx2.toFixed(1)+'px,'+(-68*q+9*Math.cos(q*Math.PI*8)).toFixed(2)+'vh,0)';
+      }else if(o.k==='crab'){
+        var dx3=25*Math.sin(q*Math.PI*6);
+        t='translate3d('+dx3.toFixed(1)+'px,'+(-72*q).toFixed(2)+'vh,0)';
+      }else{
+        var dx4=13*Math.sin(q*Math.PI*5);
+        t='translate3d('+dx4.toFixed(1)+'px,'+(-70*q).toFixed(2)+'vh,0)';
+      }
+      o.el.style.transform=t;
+      o.el.style.opacity=(edge*.85).toFixed(3);
+    });
+    if(cur&&wdrop){var c='wspot '+cur;if(wdrop.className!==c)wdrop.className=c;}
+  }
+  function onEsc(){if(!eTick){eTick=true;requestAnimationFrame(escort);}}
+  addEventListener('scroll',onEsc,{passive:true});
+  addEventListener('resize',function(){measure();});
+  addEventListener('load',measure);
+  measure();setTimeout(measure,300);setTimeout(measure,1500);
+
+  /* 显现 */
+  var io=new IntersectionObserver(function(es){
+    es.forEach(function(e){
+      if(!e.isIntersecting)return;
+      e.target.classList.add('in');
+      io.unobserve(e.target);
+    });
+  },{threshold:.15,rootMargin:'0px 0px -30px 0px'});
+  [].forEach.call(d.querySelectorAll('.rv'),function(el){io.observe(el);});
+})();
+</script>
+
+
+</body></html>

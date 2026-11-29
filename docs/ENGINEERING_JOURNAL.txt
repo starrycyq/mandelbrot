@@ -1,0 +1,344 @@
+================================================================================
+  MANDELBROT INFERENCE ENGINE — ENGINEERING JOURNAL
+  GTX 1650 (4GB VRAM) + Qwen2.5-14B Q4_K_M GGUF
+  2026-05-29 ~ 2026-05-31 (3-Day Development Sprint)
+================================================================================
+
+[1] 架构演进：V4 → V5
+------------------------------------------------------------------------
+V4: 逐层上传→计算→丢弃，每个 token 的 forward 都要做 N 层 × PCIe 搬运
+    - d_layer_w: 单层缓冲区（~174MB），存一层算一层
+    - 14B 模型: 48层 × 174MB = 8.4GB 每次 forward 都要搬一轮
+    - 可工作但极慢: ~34s/tok (单 token 生成)
+
+V5: 三大核心优化叠加
+    (a) 批次加载:  根据空闲显存计算 max_layers_gpu，一次加载多层层权重
+    (b) 双缓冲:    两个子缓冲区交替用于计算和异步上传
+    (c) Batch Prefill: prompt token 批量处理，所有权重只加载一次
+
+    关键数据结构:
+      d_layer_w = [buf[0]: half×layer_w_size | buf[1]: half×layer_w_size]
+      half = max_layers_gpu / 2
+      max_layers_gpu = (free_gpu - 512MB) / max_layer_size
+      对于 14B + GTX 1650: max_layers_gpu = 9, half = 4
+
+    Prompt 加速比: 17 tokens 从 ~660s → ~55s (12×)
+    生成加速比:    单 token 从 ~34s → ~17s (2×)
+
+
+[2] NaN 调试 — 最艰难的一个 Bug（耗时最长）
+------------------------------------------------------------------------
+症状: forward_batch_prefill 处理 >=5 个 token 时输出全变成 PAD (152024)
+      而 forward_single 循环处理相同 token 完全正常
+
+定位过程:
+  (a) 二分法确认: 1-4 tokens 正常, 5+ tokens 异常
+  (b) 添加层后 NaN 检查: 发现 NaN 出现在第 0 层的 attention/FFN 之后
+  (c) 发现 cudaMemcpy(DeviceToHost) 在层间"碰一下"数据能修复 → 暗示时序问题
+  (d) 最终定位: 异步上传流(s_copy)与默认计算流的竞态条件
+
+根因分析:
+  s_copy 流上传 next_l 层权重到 buf[nxt_buf]
+  vs
+  默认流计算当前层的 GEMV，使用 buf[cur_buf] 中的数据
+
+  当 half=4 时，buf[0] 和 buf[1] 是同一块 d_layer_w 大缓冲区的两个子区域。
+  如果 s_copy 上传 next_l 到 buf[nxt_buf] 时，默认流还在读 buf[nxt_buf]
+  中之前的那批权重 → 读到被覆盖的数据 → NaN
+
+  为什么 >=5 tokens 才触发？更多 tokens = 更长的 kernel 执行时间 =
+  上传流有更多时间在计算完成前覆盖缓冲区。
+
+修复方案 A (当前采用):
+  upload_layer_async 之前加 cudaStreamSynchronize(0)
+  确保默认流完成所有计算后再启动上传
+  代价: 失去计算-上传重叠 (pipeline 断掉)
+
+修复方案 B (未来):
+  用 CUDA event 代替全局 sync，精确追踪"上一批权重已使用完毕"
+  record event after last kernel using buf[cur_buf],
+  then cudaStreamWaitEvent(s_copy, event) before upload to that buf
+
+教训:
+  - CUDA 多流编程中，缓冲区复用必须用 event 精确同步，不能用位置推断
+  - "看起来不会冲突" 不等于 "真的不会冲突"，因为 CPU 线程的代码顺序
+    不代表 GPU 的执行顺序
+  - cudaDeviceSynchronize/cudaStreamSynchronize 是调试利器，但会破坏重叠
+
+
+[3] stride 不匹配 → 全 PAD 输出 (152024)
+------------------------------------------------------------------------
+症状: Batch Prefill 输出全是 PAD token (152024)
+
+根因: d_x_batch 的填充 stride 与读取 stride 不一致
+  - 填充时: cudaMemcpy(d_x_batch + t * g_NE, ...)  → stride = g_NE  (3584/5120)
+  - 读取时: batch GEMV 用 g_FF (13824/18944) 作为 input_stride
+
+  结果: 下游 GEMV 在 d_x_batch 中读到错位的数据 → 全零值 → softmax 后
+        概率集中在特殊 token (PAD=152024)
+
+修复: 统一使用 g_FF 作为 d_x_batch 的 stride
+  - 填充: d_x_batch + t * g_FF (之前是 g_NE)
+  - 所有 batch 内核新增 input_stride 参数
+  - 调用时: gemv_q(..., n_tokens, g_FF, g_FF)
+
+涉及的内核: gemv_q, add_residual_batch_k, silu_mul_batch_k, quantize_q8_k_batch
+
+教训: 批处理模式下，张量的内存布局（row-major stride）必须在内核
+      调用时显式传递，不能依赖"刚好相等"的假设
+
+
+[4] 显存分配顺序 → OOM
+------------------------------------------------------------------------
+症状: CUDA ERR infer_v5.cu:951 out of memory
+
+根因: 先分配 d_layer_w（层缓冲区），再分配 emb/out 等必须缓冲区
+      层缓冲区可能吃掉所有显存，后续分配失败
+
+修复: 先分配必须缓冲区，再根据剩余显存计算 max_layers_gpu
+  - 分配顺序: d_q8_buf → d_emb_table → d_out_table → d_layer_w
+  - 安全余量: 256MB → 512MB
+  - max_layers_gpu 的计算必须在 emb/out 分配之后
+
+教训: 显存分配遵循 "必需品优先" 原则
+      先分配"不管怎样都需要"的固定大小缓冲区
+      再用剩余空间计算动态可调缓冲区的大小
+
+
+[5] PAD token (152024) 的两种不同根因
+------------------------------------------------------------------------
+这个项目中 PAD 出现了两次，根因完全不同:
+
+第一次 (stride 不匹配):
+  - 所有 token 的输出都是 152024
+  - 根因: 内存布局错位，GEMV 读到错的输入
+
+第二次 (NaN → softmax 退化):
+  - 也是 152024，但中间经过了 NaN
+  - 根因: 异步上传竞态导致权重被覆盖，计算产生 NaN
+  - NaN 经过 softmax 退化为均匀分布 → 第一个特殊 token PAD 被采样
+
+区分方法: 检查 d_emb 中间值是否 NaN
+  如果 NaN → 竞态/权重问题
+  如果不是 NaN 但输出 PAD → stride/data 布局问题
+
+
+[6] 7B vs 14B 的性能非线性
+------------------------------------------------------------------------
+理论预测: 14B 是 7B 的 2× 层数 (48 vs 28)，应该是 2× 慢
+实际结果: 14B 单 token 生成 ~17-34s, 7B 单 token ~8s
+          → 约 2-4× 慢，不是严格的 2×
+
+原因:
+  - 14B 的 g_FF = 13824 (vs 7B 的 18944) — FFN 维度更小
+  - 14B 的 g_NE = 5120 (vs 7B 的 3584) — 隐藏维度更大
+  - 14B 的 g_NH = 16 (vs 7B 的 28) — attention head 更少
+  - 这些维度差异使得 per-layer 计算量不是简单的 2×
+  - PCIe 搬运开销: 层数翻倍但每层大小不同 (~174MB vs ~100MB)
+  - GTX 1650 的 batch 内核在 14B 的维度下效率可能不同
+
+结论: 不能简单用层数比例预测性能，需要实测
+
+
+[7] 跳层的"交替规律"在 14B 上验证
+------------------------------------------------------------------------
+7B 实验发现: 关键层和冗余层交替出现
+14B 验证: 跳过 6 层 (19,21,23,25,27,29 — 隔层跳，12.5% 层数)
+
+  无跳层 3轮对话质量 vs 跳6层 3轮对话质量：
+    Round 1: "我是一个AI助手，没有具体的个人经历。我的设计目的是帮助用户" ✓
+    Round 2: "人工智能是一种模拟人类智能的技术，使计算机能够思考、学习" ✓
+    Round 3: "秋风萧瑟天气凉，草木摇落露为霜" ✓ (古典诗词创作保持)
+
+  PLFD 理论预测: 14B 可能有 30-40% 的层是冗余的
+  当前只验证了 12.5%，还有进一步空间
+
+
+[8] 核心技术栈总结
+------------------------------------------------------------------------
+GPU 内核:
+  - rmsnorm_k, add_k, rope_k, silu_mul_k            (逐元素)
+  - gemv_q4k_k, gemv_q5k_k, gemv_q6k_k, gemv_q8k_k  (dp4a 量化 GEMV)
+  - gemv_q (batch dispatch)                          (批处理路由)
+  - embed_q4k_k, embed_q6k_k, ...                    (embedding 查表)
+  - add_k_batch, silu_mul_batch_k, add_residual_batch_k (批处理逐元素)
+  - quantize_q8_k_batch                               (批处理 Q8 量化)
+  - softmax_k, svkv_k, attn_k                        (attention)
+
+内存管理:
+  - Windows File Mapping (mmap): GGUF 文件直接映射到虚拟地址
+  - Pinned memory (cudaHostAlloc): 异步上传的 staging buffer
+  - 批次权重缓冲区: d_layer_w = max_layers_gpu × max_layer_size
+
+量化格式支持: Q4_K, Q5_0, Q6_K, Q8_0
+GGUF tensor type: 0=FP32, 6=Q5_0, 8=Q8_0, 12=Q4_K, 14=Q6_K
+
+
+[9] 当前瓶颈与改进方向
+------------------------------------------------------------------------
+实测性能 (GTX 1650, Qwen2.5-14B Q4_K_M):
+  Prompt 处理: ~55s (17 tokens batch prefill)
+  单 token 生成: ~17s (批次+双缓冲)
+  3轮对话 (20 gen): ~30min
+
+瓶颈分布估计:
+  GEMV 计算:    ~60%  (dp4a + 解量化，GTX 1650 FP32 仅 3 TFLOPS)
+  PCIe 搬运:    ~20%  (6 次 × ~1.5GB，cudaStreamSync 后无重叠)
+  Kernel launch: ~15% (48 层 × per-token rmsnorm kernel 启动开销)
+  Attention:    ~5%  (KV cache 1024，规模小)
+
+优先级排序的改进方向:
+  1. 恢复异步重叠 (CUDA event 代替全局 sync) — 预计加速 10-15%
+  2. 更激进跳层 (验证 20-30% 层跳过) — 预计加速 20-40%
+  3. 融合 kernel (rmsnorm + GEMV 融合) — 减少 launch 开销
+  4. Flash Attention — 减少 KV cache 带宽
+
+
+[10] 关键代码位置速查 (infer_v5.cu)
+------------------------------------------------------------------------
+  Line 1-6:      引擎注释 (5 大优化)
+  Line 42-49:    全局配置 (g_NE, g_NH, skip_layers, is_skip)
+  Line 876-1009:  Engine 类构造/析构 (显存分配, max_layers_gpu 计算)
+  Line 1012-1298: layer_compute (单层前向计算，被 forward_single/batch_prefill 调用)
+  Line 1302-1370: layer (批量逐层计算，用于生成阶段)
+  Line 1373-1408: embed / lm_head / sample
+  Line 1410-1680: forward_batch_prefill (Batch Prefill 实现，含 NaN 检查点)
+  Line 1682-1740: forward_single (单 token 异步双缓冲批次前向)
+  Line 1742-1825: main (参数解析: --model, --skip, --debug, --batch-test, --pipe)
+
+关键修复标记:
+  - "cudaStreamSynchronize(0)"  ← NaN 竞态修复 (forward_batch_prefill)
+  - "g_FF" as stride             ← PAD stride 修复
+  - 分配顺序: q8_buf→emb→out→layer  ← OOM 修复
+
+
+[11] 本次调试中花时间最长的问题排序
+------------------------------------------------------------------------
+  1. NaN 竞态调试:         ~8h  (最难的异步时序 bug)
+  2. stride 不匹配:        ~4h  (二分法定位，涉及多个内核修改)
+  3. Batch Prefill 实现:   ~3h  (内核参数设计，批处理逻辑)
+  4. 显存分配优化:         ~2h  (OOM 修复 + max_layers_gpu 调优)
+  5. 双缓冲集成:           ~2h  (异步流管理)
+  6. 14B 模型适配:         ~1h  (动态层数检测)
+  7. 跳层集成 + 验证:      ~1h  (is_skip 在多个路径中的一致性)
+  8. chat demo 调试:       ~1h  (Python-CUDA 管道通信)
+
+
+[12] V6 实验: CUDA Graphs + Kernel Fusion
+------------------------------------------------------------------------
+目标: 在 V5 的基础上进一步提升推理速度
+
+V6 新增优化:
+  (a) CUDA Graphs:     预录制 GPU 操作图，消除每层 kernel launch 开销
+  (b) 双图架构:        每层 2 个 graph × 2 个缓冲区 = 4 graph/层
+                       一个 graph 执行 rmsnorm→Q/K/V GEMV fused→RoPE
+                       另一个 graph 执行 attention→O GEMV→FFN gate→up→silu→down
+  (c) Kernel Fusion:   Q/K GEMV + RoPE 融合为一个 kernel，减少全局内存访问
+  (d) Norm 权重预加载: 所有层的归一化权重在初始化时加载到 GPU，消除逐层 H2D
+  (e) 全层预加载:      当显存足够时，所有层权重预加载到 GPU
+
+实验结果:
+  V5 基准: ~17s/token (14B, GTX 1650, 21% 跳层)
+  V6 实测: ~100s/token → 性能严重退化
+
+根因分析:
+  1. CUDA Graphs 破坏了异步 H2D/计算重叠
+     - 在低显存环境下，权重必须分批上传（max_layers_gpu=9）
+     - CUDA Graphs 要求所有操作在录制时就确定，不支持动态的 H2D/compute 交替
+     - 失去了 V5 的核心优势: 一个缓冲区计算时另一个缓冲区异步上传
+
+  2. CUDA Graphs 不适合低显存单 token 推理
+     - Graphs 擅长消除重复 kernel launch 的 CPU 开销
+     - 但我们的瓶颈在 PCIe 带宽和 GEMV 计算，不在 kernel launch
+     - V5 的 launch 开销仅~15%，消除它无法弥补失去的 H2D 重叠
+
+  3. Kernel Fusion 收益有限
+     - Q/K GEMV + RoPE 融合减少了一次全局内存写入
+     - 但 GEMV 本身是 compute-bound（dp4a），不是 memory-bound
+     - 融合对 compute-bound 操作的提升微乎其微
+
+V6 的价值:
+  - 验证了 CUDA Graphs 在低显存场景下的局限性 ✓
+  - Kernel Fusion 代码已经走通，为未来更大显存或不同场景留下基础 ✓
+  - 证明了 "异步双缓冲" 是当前硬件条件下最优方案 ✓
+  - 这是一次"了不起的尝试"，虽然性能没提升，但技术路线是正确的
+
+教训:
+  - CUDA Graphs 适合高显存（所有层预加载）或计算密集场景
+  - 低显存场景下，H2D/compute 重叠的价值远大于 kernel launch 优化
+  - "看起来更高端的技术" 不一定适合当前约束条件
+  - 保持 V5 和 V6 两套代码，V6 代码可以作为未来高显存机器的"立即加速"方案
+
+
+[13] 项目完整历程回顾
+------------------------------------------------------------------------
+
+这个项目的诞生和发展，浓缩了我们对大模型推理的探索之路:
+
+第一阶段: 从零开始
+  最初只是为了"试试自己写个推理引擎驱动 7B 模型"
+  → 实现了 V4 引擎: 逐层上传→计算→丢弃
+  → Qwen2.5-7B, ~8s/token, 可以跑通
+
+第二阶段: 理论探索
+  做了一个重要假设: 大模型是否有冗余？
+  → 做了大量裁剪实验
+  → 发现直接裁剪模型不可行（权重矩阵被破坏，质量崩溃）
+  → 转而研究"跳层"方案
+  → 设计实验验证，发现冗余层和关键层交替分布
+  → 提出 PLFD 理论（Per-Layer Functional Density）
+  → 建立了基础理论框架
+
+第三阶段: V4 引擎定型
+  基于跳层理论，完善了 V4 引擎
+  → GPU LM Head、GPU Embedding、FP16 KV Cache
+  → 7B 模型跑通，验证了理论可行性
+
+第四阶段: 更大的野心 — 14B
+  有了理论支撑，决定挑战 14B 模型
+  → 目标: 在 GTX 1650 4GB 显卡上相对流畅运行 14B
+  → 这是真正的工程挑战: 14B 模型 ~8.4GB 权重 vs 4GB 显存
+
+第五阶段: V5 引擎 — 核心突破
+  经过不懈努力，沉淀了宝贵的实验经验和底层代码
+  → 批次加载: 根据空闲显存动态计算 max_layers_gpu
+  → 双缓冲: 两个子缓冲区交替计算和异步上传
+  → Batch Prefill: prompt token 批量处理
+  → 跳层: 21% 层跳过（10层/48层）
+  → 最终成果: ~17s/token，已经十分了不起！
+    对于 4GB 显卡跑 8.4GB 模型，这接近物理极限的 1/3
+
+第六阶段: V6 实验 — 勇敢的尝试
+  想继续提升，引入了 CUDA Graphs + Kernel Fusion
+  → 代码走通了，技术路线正确
+  → 但实测性能退化，不适合低显存场景
+  → 虽然有遗憾，但同样是"了不起的尝试"
+  → V6 代码保留，为未来高显存场景做准备
+
+版本总览:
+  V4: 基础引擎（7B 优化，逐层计算）          → ~8s/token (7B)
+  V5: 异步双缓冲（14B 优化，生产版本）        → ~17s/token (14B) ★ 当前最优
+  V6: CUDA Graphs 实验（探索更高端优化）      → 性能退化，保留代码备用
+
+文件索引:
+  infer_v4.cu      — V4 基础引擎源码
+  infer_v5.cu      — V5 异步双缓冲引擎源码（★ 生产版本）
+  infer_v6.cu      — V6 CUDA Graphs 实验源码
+  build_infer.sh   — 编译脚本（支持 v4/v5/v6 版本选择）
+  ENGINEERING_JOURNAL.txt — 本文档
+  bench_14b.py     — 14B 模型基准测试工具
+  test_skip_quality.py — 跳层质量测试
+  chat_14b_demo.py — 14B 交互对话 demo
+  plfd_theory.py   — PLFD 理论分析工具
+  batch_layer_labeling.py — 批量层标注
+  cross_model_analysis.py — 跨模型分析
+  cross_token_analysis.py — 跨 token 分析
+  experiment_report.py    — 实验报告生成
+  gguf_prune.py    — GGUF 模型裁剪工具（实验用）
+  weight_tool.py   — 权重分析工具
+  tokenizer.json   — tokenizer 配置
+  layer_skip_results/ — 跳层实验结果数据
+
+================================================================================
+  END OF JOURNAL
+================================================================================

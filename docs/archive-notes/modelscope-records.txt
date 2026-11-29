@@ -1,0 +1,41 @@
+# 魔搭校验文件（删除前导出，2026-11-29）
+# .msc 为 pickle 二进制，此处仅保留其中可读字符串；.mv 为纯文本
+
+## llm/.msc  (114 字节)
+Path: qwen2.5-7b-instruct-q4_k_m.gguf
+Revision: 345e09e89622732311e732c2e94c063d2b9c8a10
+
+## llm/.mv  (36 字节)
+Revision:master,CreatedAt:1730440425   # 1730440425 = 2024-11-01 UTC（仓库侧时间，非下载时间）
+
+## image/sd-turbo/.msc  (1870 字节，逐文件 revision)
+path                                            revision
+text_encoder/config.json                        749ab35e921fdd49dc9cdff918b3a23576adb435
+vae/config.json                                 749ab35e921fdd49dc9cdff918b3a23576adb435
+unet/config.json                                749ab35e921fdd49dc9cdff918b3a23576adb435
+configuration.json                              9310a16bdcf61947f5d3c51022b2388a30c26cf9
+LICENSE                                         749ab35e921fdd49dc9cdff918b3a23576adb435
+cat.png                                         b6d93416e8a28017a30542c25709f264a7bdc635
+image_quality_one_step.png                      749ab35e921fdd49dc9cdff918b3a23576adb435
+model_index.json                                749ab35e921fdd49dc9cdff918b3a23576adb435
+tokenizer/merges.txt                            749ab35e921fdd49dc9cdff918b3a23576adb435
+output_tile.jpg                                 749ab35e921fdd49dc9cdff918b3a23576adb435
+README.md                                       dc8a205ed5961a45a1b99c2913a194e616bd284b
+scheduler/scheduler_config.json                 749ab35e921fdd49dc9cdff918b3a23576adb435
+prompt_alignment_one_step.png                   749ab35e921fdd49dc9cdff918b3a23576adb435
+tokenizer/special_tokens_map.json               749ab35e921fdd49dc9cdff918b3a23576adb435
+tokenizer/tokenizer_config.json                 749ab35e921fdd49dc9cdff918b3a23576adb435
+tokenizer/vocab.json                            749ab35e921fdd49dc9cdff918b3a23576adb435
+vae/diffusion_pytorch_model.fp16.safetensors    749ab35e921fdd49dc9cdff918b3a23576adb435
+text_encoder/model.fp16.safetensors             749ab35e921fdd49dc9cdff918b3a23576adb435
+unet/diffusion_pytorch_model.fp16.safetensors   749ab35e921fdd49dc9cdff918b3a23576adb435
+sd_turbo.safetensors                            749ab35e921fdd49dc9cdff918b3a23576adb435
+vae/diffusion_pytorch_model.safetensors         749ab35e921fdd49dc9cdff918b3a23576adb435
+text_encoder/model.safetensors                  749ab35e921fdd49dc9cdff918b3a23576adb435
+unet/diffusion_pytorch_model.safetensors        749ab35e921fdd49dc9cdff918b3a23576adb435
+
+## image/sd-turbo/.mv  (36 字节)
+Revision:master,CreatedAt:1702620653   # 1702620653 = 2023-12-15 UTC
+
+
+AI生成

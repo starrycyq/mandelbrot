@@ -1,0 +1,25 @@
+# compiled binaries
+*.exe
+*.obj
+*.o
+
+# model weights (downloaded by user)
+*.gguf
+models/
+
+# python
+__pycache__/
+*.pyc
+*.pyo
+
+# tokenizer
+tokenizer.json
+
+# vs
+.vs/
+*.user
+*.suo
+
+# os
+.DS_Store
+Thumbs.db
