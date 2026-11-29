@@ -63,7 +63,7 @@ if note:
 out.append('---')
 out.append('')
 
-for sec_i, sec in enumerate(re.finditer(r'<section id="s\d+">(.*?)</section>', main, re.S)):
+for sec_i, sec in enumerate(re.finditer(r'<section id="s[0-9b]+">(.*?)</section>', main, re.S)):
     body = sec.group(1)
     h2 = re.search(r'<h2[^>]*>(.*?)</h2>', body, re.S)
     if not h2:
