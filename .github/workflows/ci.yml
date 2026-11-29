@@ -27,18 +27,52 @@ jobs:
           python -m py_compile tools/*.py experiments/*.py
           echo "quick checks passed"
 
-      - name: Install CUDA Toolkit
-        uses: Jimver/cuda-toolkit@v0.2.27
-        with:
-          cuda: '12.6.0'
-          method: 'network'
-          sub-packages: '["nvcc","cudart","development"]'
-          use-github-cache: false
-          use-local-cache: false
+      - name: Setup CUDA (nvcc + cudart from NVIDIA redist, no installer)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'C:\cuda'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $pkgs = @(
+            'https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvcc/windows-x86_64/cuda_nvcc-windows-x86_64-12.6.85-archive.zip',
+            'https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.6.77-archive.zip'
+          )
+          foreach ($u in $pkgs) {
+            $z = Join-Path $env:RUNNER_TEMP ($u.Substring($u.LastIndexOf('/') + 1))
+            curl.exe -L --retry 3 -o $z $u
+            $tmp = Join-Path $env:RUNNER_TEMP ('x_' + [IO.Path]::GetFileNameWithoutExtension($z))
+            Expand-Archive -Path $z -DestinationPath $tmp -Force
+            # 把组件包内容合并进统一的 CUDA 目录（bin/include/lib 结构）
+            Get-ChildItem $tmp -Directory | ForEach-Object {
+              Get-ChildItem $_ | ForEach-Object { Copy-Item $_ -Destination $root -Recurse -Force }
+            }
+          }
+          if (!(Test-Path "$root\bin\nvcc.exe")) { throw "nvcc.exe not found" }
+          Add-Content $env:GITHUB_PATH "$root\bin"
+          "CUDA_PATH=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Locate MSVC host compiler (VS2026 runner image)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (!(Test-Path $vswhere)) { throw "vswhere not found" }
+          $inst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$inst) { throw "no VS with VC tools" }
+          $msvcRoot = Join-Path $inst 'VC\Tools\MSVC'
+          $latest = Get-ChildItem $msvcRoot -Directory | Sort-Object Name | Select-Object -Last 1
+          $clDir = Join-Path $latest.FullName 'bin\HostX64\x64'
+          if (!(Test-Path "$clDir\cl.exe")) { throw "cl.exe not found at $clDir" }
+          "MSVC_PATH_WIN=$clDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "MSVC: $clDir"
 
       - name: Build engine (v7)
         shell: bash
-        run: bash engine/build_infer.sh v7
+        run: |
+          set -e
+          export MSVC_PATH="$(cygpath "$MSVC_PATH_WIN")"
+          nvcc --version
+          bash engine/build_infer.sh v7
 
       - name: Smoke test
         shell: bash
